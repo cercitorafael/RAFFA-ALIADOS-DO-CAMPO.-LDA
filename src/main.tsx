@@ -6,23 +6,36 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { SupabaseAuthProvider } from './contexts/SupabaseAuthContext';
 import './index.css';
 
-// Register Service Worker for full offline availability of catalog and featured info
-registerSW({
-  immediate: true,
-  onRegisteredSW(_swUrl, registration) {
-    if (registration) {
-      // Periodically check for Service Worker updates when online
-      setInterval(() => {
-        if (typeof navigator !== 'undefined' && navigator.onLine) {
-          void registration.update();
+// Register Service Worker in production builds; in dev mode, clean up any stale dev-sw.js registrations
+if (import.meta.env.PROD) {
+  registerSW({
+    immediate: true,
+    onRegisteredSW(_swUrl, registration) {
+      if (registration) {
+        setInterval(() => {
+          if (typeof navigator !== 'undefined' && navigator.onLine) {
+            void registration.update().catch(() => undefined);
+          }
+        }, 60 * 60 * 1000);
+      }
+    },
+    onRegisterError(error) {
+      console.warn('Service Worker registration warning:', error);
+    },
+  });
+} else if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  void navigator.serviceWorker
+    .getRegistrations()
+    .then((registrations) => {
+      for (const reg of registrations) {
+        const scriptUrl = reg.active?.scriptURL || reg.waiting?.scriptURL || reg.installing?.scriptURL || '';
+        if (scriptUrl.includes('dev-sw.js')) {
+          void reg.unregister().catch(() => undefined);
         }
-      }, 60 * 60 * 1000);
-    }
-  },
-  onRegisterError(error) {
-    console.warn('Service Worker registration warning:', error);
-  },
-});
+      }
+    })
+    .catch(() => undefined);
+}
 
 // Google Maps Case A global quota defense (must be at module root before React render)
 (window as unknown as { gm_authFailure?: () => void }).gm_authFailure = () => {
