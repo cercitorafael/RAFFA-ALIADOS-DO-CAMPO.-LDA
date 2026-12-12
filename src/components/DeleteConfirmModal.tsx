@@ -86,7 +86,7 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
           <div className="flex items-start gap-2 bg-red-50/70 border border-red-200/80 text-red-900 p-3 rounded-xl text-xs">
             <Trash2 className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
             <p>
-              <strong>Eliminação imediata e permanente:</strong> Ao confirmar, o produto é apagado na totalidade do sistema (IndexedDB e LocalStorage) sem deixar rastros.
+              <strong>Eliminação imediata e permanente:</strong> Ao confirmar, o produto é apagado na totalidade da base de dados Supabase sem deixar rastros.
             </p>
           </div>
         </div>

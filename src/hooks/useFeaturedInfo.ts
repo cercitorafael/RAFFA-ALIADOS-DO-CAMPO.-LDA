@@ -1,17 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { FeaturedInfoItem } from '../types';
+import { INITIAL_FEATURED_INFO } from '../data/featuredInfoData';
 import { isSupabaseConfigured } from '../lib/supabase';
-import {
-  loadFeaturedInfoFromLocalStorageSync,
-  loadFeaturedInfoFromStorage,
-  saveFeaturedInfoToStorage,
-  upsertFeaturedInfoToStorage,
-  deleteFeaturedInfoPermanently,
-  resetFeaturedInfoToDefault,
-  replaceLocalFeaturedFromCloud,
-  FEATURED_LS_KEY,
-  FEATURED_DELETED_LS_KEY,
-} from '../utils/persistentDB';
 import {
   subscribeCloudFeaturedInfo,
   upsertCloudFeaturedInfo,
@@ -20,57 +10,36 @@ import {
 } from '../utils/cloudSync';
 
 export function useFeaturedInfo() {
-
-  const [featuredItems, setFeaturedItems] = useState<FeaturedInfoItem[]>(() =>
-    loadFeaturedInfoFromLocalStorageSync()
-  );
-  const [isLoading, setIsLoading] = useState(true);
+  const [featuredItems, setFeaturedItems] = useState<FeaturedInfoItem[]>(INITIAL_FEATURED_INFO);
+  const [isLoading, setIsLoading] = useState(isSupabaseConfigured);
   const [hasCloudLoaded, setHasCloudLoaded] = useState(false);
   const [isCloudInitialized, setIsCloudInitialized] = useState(false);
 
   const featuredRef = useRef<FeaturedInfoItem[]>(featuredItems);
-  const hasMutatedRef = useRef(false);
-  const isFirstRender = useRef(true);
   const cloudInitializedRef = useRef(false);
 
   useEffect(() => {
     featuredRef.current = featuredItems;
   }, [featuredItems]);
 
-  // Load full-resolution unlimited featured items from IndexedDB on mount
+  // Real-time Supabase subscription for Featured Info (sole source of truth)
   useEffect(() => {
-    let isMounted = true;
-    loadFeaturedInfoFromStorage()
-      .then((items) => {
-        if (isMounted && !hasMutatedRef.current && !cloudInitializedRef.current) {
-          featuredRef.current = items;
-          setFeaturedItems(items);
-        }
-        if (isMounted) setIsLoading(false);
-      })
-      .catch((err) => {
-        console.warn('Erro ao carregar informações em destaque do IndexedDB:', err);
-        if (isMounted) setIsLoading(false);
-      });
+    if (!isSupabaseConfigured) {
+      setIsLoading(false);
+      return;
+    }
 
-    return () => {
-      isMounted = false;
-    };
-  }, []);
-
-  // Real-time Firestore subscription for Featured Info
-  useEffect(() => {
     let isMounted = true;
     const unsubscribe = subscribeCloudFeaturedInfo((cloudItems, cloudInit) => {
       if (!isMounted) return;
       cloudInitializedRef.current = cloudInit;
       setHasCloudLoaded(true);
       setIsCloudInitialized(cloudInit);
+      setIsLoading(false);
 
       if (cloudInit) {
         featuredRef.current = cloudItems;
         setFeaturedItems(cloudItems);
-        void replaceLocalFeaturedFromCloud(cloudItems);
       }
     });
 
@@ -80,48 +49,6 @@ export function useFeaturedInfo() {
     };
   }, []);
 
-  // Multi-tab and cross-component sync
-  useEffect(() => {
-    const handleSync = () => {
-      if (cloudInitializedRef.current) return;
-      loadFeaturedInfoFromStorage()
-        .then((items) => {
-          featuredRef.current = items;
-          setFeaturedItems(items);
-        })
-        .catch(() => {
-          const fallback = loadFeaturedInfoFromLocalStorageSync();
-          featuredRef.current = fallback;
-          setFeaturedItems(fallback);
-        });
-    };
-
-    const handleStorageChange = (e: StorageEvent) => {
-      if (e.key === FEATURED_LS_KEY || e.key === FEATURED_DELETED_LS_KEY) {
-        handleSync();
-      }
-    };
-
-    window.addEventListener('storage', handleStorageChange);
-    window.addEventListener('raffa_featured_info_changed', handleSync);
-    return () => {
-      window.removeEventListener('storage', handleStorageChange);
-      window.removeEventListener('raffa_featured_info_changed', handleSync);
-    };
-  }, []);
-
-  // Keep storage synchronized whenever featuredItems changes after initial hydration
-  useEffect(() => {
-    if (isFirstRender.current) {
-      isFirstRender.current = false;
-      return;
-    }
-    if (isLoading && !hasMutatedRef.current) {
-      return;
-    }
-    void saveFeaturedInfoToStorage(featuredItems);
-  }, [featuredItems, isLoading]);
-
   const syncFeaturedToCloud = useCallback(async () => {
     if (!isSupabaseConfigured) return false;
     await syncFeaturedInfoToCloud(featuredRef.current);
@@ -130,10 +57,9 @@ export function useFeaturedInfo() {
     return true;
   }, []);
 
-  // Add new featured info (IndexedDB + Supabase cloud)
+  // Add new featured info directly to Supabase
   const addFeaturedItem = useCallback(
     async (newItem: Omit<FeaturedInfoItem, 'id' | 'createdAt'>) => {
-      hasMutatedRef.current = true;
       const createdItem: FeaturedInfoItem = {
         ...newItem,
         id: 'info-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7),
@@ -142,36 +68,35 @@ export function useFeaturedInfo() {
       };
 
       const nextList = [createdItem, ...featuredRef.current];
-      featuredRef.current = nextList;
-      setFeaturedItems(nextList);
-      await upsertFeaturedInfoToStorage(createdItem);
 
-      if (isSupabaseConfigured) {
-        try {
-          if (!cloudInitializedRef.current) {
-            await syncFeaturedInfoToCloud(nextList);
-            cloudInitializedRef.current = true;
-            setIsCloudInitialized(true);
-          } else {
-            await upsertCloudFeaturedInfo(createdItem);
-          }
-          return { item: createdItem, syncedToCloud: true };
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : 'Falha ao gravar destaque no Supabase.';
-          console.warn('Falha ao gravar destaque no Supabase:', err);
-          return { item: createdItem, syncedToCloud: false, cloudError: msg };
-        }
+      if (!isSupabaseConfigured) {
+        featuredRef.current = nextList;
+        setFeaturedItems(nextList);
+        return { item: createdItem, syncedToCloud: false, cloudError: 'Supabase não configurado.' };
       }
 
-      return { item: createdItem, syncedToCloud: false };
+      try {
+        if (!cloudInitializedRef.current) {
+          await syncFeaturedInfoToCloud(nextList);
+          cloudInitializedRef.current = true;
+          setIsCloudInitialized(true);
+        } else {
+          await upsertCloudFeaturedInfo(createdItem);
+        }
+        featuredRef.current = nextList;
+        setFeaturedItems(nextList);
+        return { item: createdItem, syncedToCloud: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Falha ao gravar destaque no Supabase.';
+        return { item: createdItem, syncedToCloud: false, cloudError: msg };
+      }
     },
     []
   );
 
-  // Update existing featured info
+  // Update existing featured info directly in Supabase
   const updateFeaturedItem = useCallback(
     async (id: string, updates: Partial<FeaturedInfoItem>) => {
-      hasMutatedRef.current = true;
       let updatedObj: FeaturedInfoItem | null = null;
       const nextList = featuredRef.current.map((item) => {
         if (item.id === id) {
@@ -181,119 +106,114 @@ export function useFeaturedInfo() {
         return item;
       });
 
-      featuredRef.current = nextList;
-      setFeaturedItems(nextList);
-
-      if (updatedObj) {
-        await upsertFeaturedInfoToStorage(updatedObj);
-        if (isSupabaseConfigured) {
-          try {
-            if (!cloudInitializedRef.current) {
-              await syncFeaturedInfoToCloud(nextList);
-              cloudInitializedRef.current = true;
-              setIsCloudInitialized(true);
-            } else {
-              await upsertCloudFeaturedInfo(updatedObj);
-            }
-            return { syncedToCloud: true };
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : 'Falha ao atualizar destaque no Supabase.';
-            console.warn('Falha ao atualizar destaque no Supabase:', err);
-            return { syncedToCloud: false, cloudError: msg };
-          }
-        }
+      if (!updatedObj) {
+        return { syncedToCloud: false, cloudError: 'Destaque não encontrado.' };
       }
-      return { syncedToCloud: false };
-    },
-    []
-  );
 
-  // Toggle active status (sair no destaque)
-  const toggleActive = useCallback(
-    async (id: string) => {
-      hasMutatedRef.current = true;
-      let targetItem: FeaturedInfoItem | null = null;
-      const nextList = featuredRef.current.map((item) => {
-        if (item.id === id) {
-          targetItem = { ...item, isActive: !item.isActive, updatedAt: Date.now() };
-          return targetItem;
-        }
-        return item;
-      });
-
-      featuredRef.current = nextList;
-      setFeaturedItems(nextList);
-
-      if (targetItem) {
-        await upsertFeaturedInfoToStorage(targetItem);
-        if (isSupabaseConfigured) {
-          try {
-            if (!cloudInitializedRef.current) {
-              await syncFeaturedInfoToCloud(nextList);
-              cloudInitializedRef.current = true;
-              setIsCloudInitialized(true);
-            } else {
-              await upsertCloudFeaturedInfo(targetItem);
-            }
-            return { syncedToCloud: true };
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : 'Falha ao atualizar visibilidade no Supabase.';
-            console.warn('Falha ao atualizar visibilidade no Supabase:', err);
-            return { syncedToCloud: false, cloudError: msg };
-          }
-        }
+      if (!isSupabaseConfigured) {
+        featuredRef.current = nextList;
+        setFeaturedItems(nextList);
+        return { syncedToCloud: false, cloudError: 'Supabase não configurado.' };
       }
-      return { syncedToCloud: false };
-    },
-    []
-  );
 
-  // Delete featured info permanently
-  const deleteFeaturedItem = useCallback(
-    async (id: string) => {
-      hasMutatedRef.current = true;
-      const nextList = featuredRef.current.filter((item) => item.id !== id);
-      featuredRef.current = nextList;
-      setFeaturedItems(nextList);
-      await deleteFeaturedInfoPermanently(id);
-
-      if (isSupabaseConfigured) {
-        try {
-          if (!cloudInitializedRef.current) {
-            await syncFeaturedInfoToCloud(nextList);
-            cloudInitializedRef.current = true;
-            setIsCloudInitialized(true);
-          } else {
-            await deleteCloudFeaturedInfo(id);
-          }
-          return { syncedToCloud: true };
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : 'Falha ao eliminar destaque no Supabase.';
-          console.warn('Falha ao eliminar destaque no Supabase:', err);
-          return { syncedToCloud: false, cloudError: msg };
-        }
-      }
-      return { syncedToCloud: false };
-    },
-    []
-  );
-
-  // Reset to default
-  const resetToDefault = useCallback(async () => {
-    hasMutatedRef.current = true;
-    const defaults = await resetFeaturedInfoToDefault();
-    featuredRef.current = defaults;
-    setFeaturedItems(defaults);
-
-    if (isSupabaseConfigured) {
       try {
-        await syncFeaturedInfoToCloud(defaults);
+        if (!cloudInitializedRef.current) {
+          await syncFeaturedInfoToCloud(nextList);
+          cloudInitializedRef.current = true;
+          setIsCloudInitialized(true);
+        } else {
+          await upsertCloudFeaturedInfo(updatedObj);
+        }
+        featuredRef.current = nextList;
+        setFeaturedItems(nextList);
+        return { syncedToCloud: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Falha ao atualizar destaque no Supabase.';
+        return { syncedToCloud: false, cloudError: msg };
+      }
+    },
+    []
+  );
+
+  // Toggle active status directly in Supabase
+  const toggleActive = useCallback(async (id: string) => {
+    let targetItem: FeaturedInfoItem | null = null;
+    const nextList = featuredRef.current.map((item) => {
+      if (item.id === id) {
+        targetItem = { ...item, isActive: !item.isActive, updatedAt: Date.now() };
+        return targetItem;
+      }
+      return item;
+    });
+
+    if (!targetItem) {
+      return { syncedToCloud: false, cloudError: 'Destaque não encontrado.' };
+    }
+
+    if (!isSupabaseConfigured) {
+      featuredRef.current = nextList;
+      setFeaturedItems(nextList);
+      return { syncedToCloud: false, cloudError: 'Supabase não configurado.' };
+    }
+
+    try {
+      if (!cloudInitializedRef.current) {
+        await syncFeaturedInfoToCloud(nextList);
         cloudInitializedRef.current = true;
         setIsCloudInitialized(true);
-      } catch (err) {
-        console.warn('Falha ao restaurar destaques no Supabase:', err);
+      } else {
+        await upsertCloudFeaturedInfo(targetItem);
       }
+      featuredRef.current = nextList;
+      setFeaturedItems(nextList);
+      return { syncedToCloud: true };
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Falha ao atualizar visibilidade no Supabase.';
+      return { syncedToCloud: false, cloudError: msg };
     }
+  }, []);
+
+  // Delete featured info permanently from Supabase
+  const deleteFeaturedItem = useCallback(async (id: string) => {
+    const nextList = featuredRef.current.filter((item) => item.id !== id);
+
+    if (!isSupabaseConfigured) {
+      featuredRef.current = nextList;
+      setFeaturedItems(nextList);
+      return { syncedToCloud: false, cloudError: 'Supabase não configurado.' };
+    }
+
+    try {
+      if (!cloudInitializedRef.current) {
+        await syncFeaturedInfoToCloud(nextList);
+        cloudInitializedRef.current = true;
+        setIsCloudInitialized(true);
+      } else {
+        await deleteCloudFeaturedInfo(id);
+      }
+      featuredRef.current = nextList;
+      setFeaturedItems(nextList);
+      return { syncedToCloud: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Falha ao eliminar destaque no Supabase.';
+      return { syncedToCloud: false, cloudError: msg };
+    }
+  }, []);
+
+  // Reset to default in Supabase
+  const resetToDefault = useCallback(async () => {
+    if (!isSupabaseConfigured) {
+      featuredRef.current = INITIAL_FEATURED_INFO;
+      setFeaturedItems(INITIAL_FEATURED_INFO);
+      return;
+    }
+
+    await syncFeaturedInfoToCloud(INITIAL_FEATURED_INFO);
+    cloudInitializedRef.current = true;
+    setIsCloudInitialized(true);
+    featuredRef.current = INITIAL_FEATURED_INFO;
+    setFeaturedItems(INITIAL_FEATURED_INFO);
   }, []);
 
   const activeFeaturedItems = featuredItems.filter((item) => item.isActive);

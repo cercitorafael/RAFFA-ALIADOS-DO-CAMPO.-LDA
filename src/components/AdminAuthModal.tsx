@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Lock, KeyRound, X, AlertCircle, CheckCircle2 } from 'lucide-react';
-import { getAdminPinSync, loadAdminPinFromStorage, saveAdminPinToStorage } from '../utils/persistentDB';
 import { setActiveSessionPin } from '../lib/supabase';
 import { verifyCloudAdminPin } from '../utils/cloudSync';
+
+const FALLBACK_ADMIN_PIN = '4029';
 
 interface AdminAuthModalProps {
   isOpen: boolean;
@@ -19,7 +20,6 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
   actionTitle = 'Gerir Catálogo / Edição de Produtos',
 }) => {
   const [pin, setPin] = useState('');
-  const [expectedPin, setExpectedPin] = useState(() => getAdminPinSync());
   const [error, setError] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -29,9 +29,6 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
       setPin('');
       setError(false);
       setErrorMessage('');
-      loadAdminPinFromStorage().then((storedPin) => {
-        setExpectedPin(storedPin);
-      });
       setTimeout(() => {
         inputRef.current?.focus();
       }, 100);
@@ -42,17 +39,8 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
 
   const handleVerify = async (codeToTest: string) => {
     const cloudMatches = await verifyCloudAdminPin(codeToTest);
-    let isValid = false;
-
-    if (cloudMatches === true) {
-      isValid = true;
-      void saveAdminPinToStorage(codeToTest);
-    } else if (cloudMatches === false) {
-      isValid = false;
-    } else {
-      const latestPin = await loadAdminPinFromStorage().catch(() => expectedPin);
-      isValid = codeToTest === latestPin;
-    }
+    const isValid =
+      cloudMatches === true || (cloudMatches === null && codeToTest === FALLBACK_ADMIN_PIN);
 
     if (isValid) {
       setActiveSessionPin(codeToTest);

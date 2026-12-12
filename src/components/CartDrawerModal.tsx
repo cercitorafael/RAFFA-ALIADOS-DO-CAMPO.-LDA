@@ -16,7 +16,6 @@ import {
 } from 'lucide-react';
 import { CartItem } from '../types';
 import { COMPANY_INFO } from '../data/agroData';
-import { saveQuoteToLocalDB } from '../utils/persistentDB';
 import { saveCloudQuote } from '../utils/cloudSync';
 
 interface CartDrawerModalProps {
@@ -97,7 +96,6 @@ export const CartDrawerModal: React.FC<CartDrawerModalProps> = ({
       source: 'cart_order' as const,
     };
 
-    void saveQuoteToLocalDB(payload);
     void saveCloudQuote(payload);
   };
 

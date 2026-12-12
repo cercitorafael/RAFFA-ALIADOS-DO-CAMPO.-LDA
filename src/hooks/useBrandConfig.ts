@@ -1,12 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { optimizeImage } from '../utils/imageOptimizer';
 import { isSupabaseConfigured } from '../lib/supabase';
-import {
-  saveBrandLogoToDB,
-  loadBrandLogoFromDB,
-  BRAND_LOGO_LS_KEY,
-  BRAND_INFO_LS_KEY,
-} from '../utils/persistentDB';
 import { subscribeCloudBrandLogo, saveCloudBrandLogo } from '../utils/cloudSync';
 
 export interface BrandConfig {
@@ -24,59 +18,21 @@ const DEFAULT_BRAND_CONFIG: BrandConfig = {
 };
 
 export function useBrandConfig() {
-
-  const [config, setConfig] = useState<BrandConfig>(() => {
-    try {
-      const savedLogo = typeof window !== 'undefined' ? localStorage.getItem(BRAND_LOGO_LS_KEY) : null;
-      const savedInfo = typeof window !== 'undefined' ? localStorage.getItem(BRAND_INFO_LS_KEY) : null;
-      const parsedInfo = savedInfo ? JSON.parse(savedInfo) : {};
-      return {
-        ...DEFAULT_BRAND_CONFIG,
-        ...parsedInfo,
-        logoImage: savedLogo || null,
-      };
-    } catch (e) {
-      console.warn('Erro ao carregar configurações de marca:', e);
-      return DEFAULT_BRAND_CONFIG;
-    }
-  });
-
-  const cloudLogoReceivedRef = useRef(false);
+  const [config, setConfig] = useState<BrandConfig>(DEFAULT_BRAND_CONFIG);
   const logoRef = useRef<string | null>(config.logoImage);
 
   useEffect(() => {
     logoRef.current = config.logoImage;
   }, [config.logoImage]);
 
-  // Reconcile with IndexedDB on mount (offline cache)
-  useEffect(() => {
-    let isMounted = true;
-    loadBrandLogoFromDB()
-      .then((logo) => {
-        if (isMounted && !cloudLogoReceivedRef.current && logo && logo !== logoRef.current) {
-          logoRef.current = logo;
-          setConfig((prev) => ({ ...prev, logoImage: logo }));
-        }
-      })
-      .catch((err) => {
-        console.warn('Erro ao sincronizar logótipo do IndexedDB:', err);
-      });
-
-    return () => {
-      isMounted = false;
-    };
-  }, []);
-
-  // Subscribe to Firestore cloud brand logo
+  // Subscribe to Supabase cloud brand logo (sole source of truth)
   useEffect(() => {
     let isMounted = true;
     const unsubscribe = subscribeCloudBrandLogo((cloudLogo) => {
       if (!isMounted) return;
-      cloudLogoReceivedRef.current = true;
       if (cloudLogo !== logoRef.current) {
         logoRef.current = cloudLogo;
         setConfig((prev) => ({ ...prev, logoImage: cloudLogo }));
-        void saveBrandLogoToDB(cloudLogo);
       }
     });
 
@@ -86,7 +42,7 @@ export function useBrandConfig() {
     };
   }, []);
 
-  // Listen to cross-component and cross-tab brand updates in real time
+  // Listen to cross-component brand updates in memory
   useEffect(() => {
     const handleBrandEvent = (e: Event) => {
       const customEvent = e as CustomEvent<{ logo?: string | null }>;
@@ -97,20 +53,9 @@ export function useBrandConfig() {
       }
     };
 
-    const handleStorageEvent = (e: StorageEvent) => {
-      if (e.key === BRAND_LOGO_LS_KEY) {
-        const nextLogo = e.newValue || null;
-        logoRef.current = nextLogo;
-        setConfig((prev) => ({ ...prev, logoImage: nextLogo }));
-      }
-    };
-
     window.addEventListener('raffa_brand_updated', handleBrandEvent);
-    window.addEventListener('storage', handleStorageEvent);
-
     return () => {
       window.removeEventListener('raffa_brand_updated', handleBrandEvent);
-      window.removeEventListener('storage', handleStorageEvent);
     };
   }, []);
 
@@ -121,45 +66,29 @@ export function useBrandConfig() {
   }, []);
 
   const updateLogo = async (fileOrUrl: File | string): Promise<string> => {
-    try {
-      let finalUrl = '';
-      if (typeof fileOrUrl === 'string') {
-        finalUrl = fileOrUrl;
-      } else {
-        finalUrl = await optimizeImage(fileOrUrl, 1200, 1200, 0.92);
-      }
+    const finalUrl =
+      typeof fileOrUrl === 'string'
+        ? fileOrUrl
+        : await optimizeImage(fileOrUrl, 1200, 1200, 0.92);
 
-      logoRef.current = finalUrl;
-      setConfig((prev) => ({ ...prev, logoImage: finalUrl }));
-      await saveBrandLogoToDB(finalUrl);
-
-      if (isSupabaseConfigured) {
-        try {
-          await saveCloudBrandLogo(finalUrl);
-        } catch (cloudErr) {
-          console.warn('Falha ao gravar logótipo no Supabase:', cloudErr);
-        }
-      }
-
-      return finalUrl;
-    } catch (err) {
-      console.error('Falha ao gravar logótipo personalizado:', err);
-      throw err;
+    if (isSupabaseConfigured) {
+      await saveCloudBrandLogo(finalUrl);
     }
+
+    logoRef.current = finalUrl;
+    setConfig((prev) => ({ ...prev, logoImage: finalUrl }));
+    window.dispatchEvent(new CustomEvent('raffa_brand_updated', { detail: { logo: finalUrl } }));
+    return finalUrl;
   };
 
   const removeCustomLogo = async (): Promise<void> => {
+    if (isSupabaseConfigured) {
+      await saveCloudBrandLogo(null);
+    }
+
     logoRef.current = null;
     setConfig((prev) => ({ ...prev, logoImage: null }));
-    await saveBrandLogoToDB(null);
-
-    if (isSupabaseConfigured) {
-      try {
-        await saveCloudBrandLogo(null);
-      } catch (cloudErr) {
-        console.warn('Falha ao remover logótipo no Supabase:', cloudErr);
-      }
-    }
+    window.dispatchEvent(new CustomEvent('raffa_brand_updated', { detail: { logo: null } }));
   };
 
   return {

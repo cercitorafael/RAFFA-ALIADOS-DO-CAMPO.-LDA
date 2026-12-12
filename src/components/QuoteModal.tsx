@@ -15,7 +15,6 @@ import {
 } from 'lucide-react';
 import { COMPANY_INFO, PRODUCTS_DATA } from '../data/agroData';
 import { QuoteFormData } from '../types';
-import { saveQuoteToLocalDB } from '../utils/persistentDB';
 import { saveCloudQuote } from '../utils/cloudSync';
 
 interface QuoteModalProps {
@@ -78,7 +77,6 @@ export const QuoteModal: React.FC<QuoteModalProps> = ({
   const persistQuote = () => {
     const sharedId = `quote-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const payload = { ...formData, id: sharedId, source: 'quote_modal' as const };
-    void saveQuoteToLocalDB(payload);
     void saveCloudQuote(payload);
   };
 

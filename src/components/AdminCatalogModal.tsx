@@ -33,14 +33,6 @@ import {
 import { ContactMessageRecord, FeaturedInfoItem, ProductItem, QuoteRecord } from '../types';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
 import {
-  deleteContactFromLocalDB,
-  deleteQuoteFromLocalDB,
-  loadContactsFromLocalDB,
-  loadQuotesFromLocalDB,
-  updateContactStatusInLocalDB,
-  updateQuoteStatusInLocalDB,
-} from '../utils/persistentDB';
-import {
   loadCloudQuotes,
   loadCloudContacts,
   updateCloudQuoteStatus,
@@ -114,22 +106,19 @@ export const AdminCatalogModal: React.FC<AdminCatalogModalProps> = ({
   const [pinFeedback, setPinFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
 
   const refreshHistory = React.useCallback(async () => {
-    const [localQ, localC, cloudQ, cloudC] = await Promise.all([
-      loadQuotesFromLocalDB(),
-      loadContactsFromLocalDB(),
-      isSupabaseConfigured ? loadCloudQuotes().catch(() => []) : Promise.resolve([]),
-      isSupabaseConfigured ? loadCloudContacts().catch(() => []) : Promise.resolve([]),
+    if (!isSupabaseConfigured) {
+      setQuotesHistory([]);
+      setContactsHistory([]);
+      return;
+    }
+
+    const [cloudQ, cloudC] = await Promise.all([
+      loadCloudQuotes().catch(() => []),
+      loadCloudContacts().catch(() => []),
     ]);
 
-    const qMap = new Map<string, QuoteRecord>();
-    localQ.forEach((item) => qMap.set(item.id, item));
-    cloudQ.forEach((item) => qMap.set(item.id, item));
-    setQuotesHistory(Array.from(qMap.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)));
-
-    const cMap = new Map<string, ContactMessageRecord>();
-    localC.forEach((item) => cMap.set(item.id, item));
-    cloudC.forEach((item) => cMap.set(item.id, item));
-    setContactsHistory(Array.from(cMap.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)));
+    setQuotesHistory([...cloudQ].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)));
+    setContactsHistory([...cloudC].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)));
   }, []);
 
   React.useEffect(() => {
@@ -157,40 +146,52 @@ export const AdminCatalogModal: React.FC<AdminCatalogModalProps> = ({
 
   const handleToggleQuoteStatus = async (q: QuoteRecord) => {
     const nextStatus = q.status === 'resolved' ? 'pending' : 'resolved';
-    await updateQuoteStatusInLocalDB(q.id, nextStatus);
     if (isSupabaseConfigured) {
-      await updateCloudQuoteStatus(q.id, nextStatus).catch((err) => console.warn(err));
+      try {
+        await updateCloudQuoteStatus(q.id, nextStatus);
+        await refreshHistory();
+        showNotification(`Pedido de "${q.name}" marcado como ${nextStatus === 'resolved' ? 'Atendido' : 'Pendente'}.`);
+      } catch (err) {
+        showNotification(err instanceof Error ? err.message : 'Erro ao atualizar pedido no Supabase.');
+      }
     }
-    await refreshHistory();
-    showNotification(`Pedido de "${q.name}" marcado como ${nextStatus === 'resolved' ? 'Atendido' : 'Pendente'}.`);
   };
 
   const handleDeleteQuote = async (id: string) => {
-    await deleteQuoteFromLocalDB(id);
     if (isSupabaseConfigured) {
-      await deleteCloudQuote(id).catch((err) => console.warn(err));
+      try {
+        await deleteCloudQuote(id);
+        await refreshHistory();
+        showNotification('Registo de orçamento eliminado do Supabase.');
+      } catch (err) {
+        showNotification(err instanceof Error ? err.message : 'Erro ao eliminar pedido no Supabase.');
+      }
     }
-    await refreshHistory();
-    showNotification('Registo de orçamento eliminado.');
   };
 
   const handleToggleContactStatus = async (c: ContactMessageRecord) => {
     const nextStatus = c.status === 'resolved' ? 'pending' : 'resolved';
-    await updateContactStatusInLocalDB(c.id, nextStatus);
     if (isSupabaseConfigured) {
-      await updateCloudContactStatus(c.id, nextStatus).catch((err) => console.warn(err));
+      try {
+        await updateCloudContactStatus(c.id, nextStatus);
+        await refreshHistory();
+        showNotification(`Mensagem de "${c.name}" marcada como ${nextStatus === 'resolved' ? 'Atendida' : 'Pendente'}.`);
+      } catch (err) {
+        showNotification(err instanceof Error ? err.message : 'Erro ao atualizar mensagem no Supabase.');
+      }
     }
-    await refreshHistory();
-    showNotification(`Mensagem de "${c.name}" marcada como ${nextStatus === 'resolved' ? 'Atendida' : 'Pendente'}.`);
   };
 
   const handleDeleteContact = async (id: string) => {
-    await deleteContactFromLocalDB(id);
     if (isSupabaseConfigured) {
-      await deleteCloudContact(id).catch((err) => console.warn(err));
+      try {
+        await deleteCloudContact(id);
+        await refreshHistory();
+        showNotification('Mensagem eliminada do Supabase.');
+      } catch (err) {
+        showNotification(err instanceof Error ? err.message : 'Erro ao eliminar mensagem no Supabase.');
+      }
     }
-    await refreshHistory();
-    showNotification('Mensagem eliminada.');
   };
 
   const handleExportHistoryJSON = () => {
@@ -1165,7 +1166,7 @@ export const AdminCatalogModal: React.FC<AdminCatalogModalProps> = ({
                 </form>
 
                 <div className="bg-stone-50 border border-stone-200 rounded-xl p-3 text-[11px] text-stone-600 leading-relaxed">
-                  <strong>Nota:</strong> O novo PIN fica guardado localmente neste dispositivo/navegador em armazenamento persistente ({COMPANY_INFO.name}).
+                  <strong>Nota:</strong> O novo PIN é guardado diretamente na base de dados Supabase ({COMPANY_INFO.name}) para todos os dispositivos.
                 </div>
               </div>
             </div>
@@ -1175,7 +1176,7 @@ export const AdminCatalogModal: React.FC<AdminCatalogModalProps> = ({
           <div className="bg-stone-50 px-6 py-3.5 border-t border-stone-200 flex items-center justify-between text-xs text-stone-500 shrink-0">
             <div className="flex items-center gap-1.5">
               <HardDrive className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Sincronização automática em segundo plano + Cache Offline (IndexedDB).</span>
+              <span>Base de dados sincronizada diretamente com o Supabase em tempo real.</span>
             </div>
             <button
               onClick={onClose}
@@ -1218,7 +1219,7 @@ export const AdminCatalogModal: React.FC<AdminCatalogModalProps> = ({
             </div>
 
             <p className="text-xs text-stone-700 leading-relaxed mb-6">
-              Tem a certeza de que deseja eliminar as <strong>{selectedIds.size} sementes selecionadas na totalidade</strong>? Elas serão removidas permanentemente do catálogo, IndexedDB e LocalStorage.
+              Tem a certeza de que deseja eliminar as <strong>{selectedIds.size} sementes selecionadas na totalidade</strong>? Elas serão removidas permanentemente do catálogo no Supabase.
             </p>
 
             <div className="flex justify-end gap-2.5 border-t border-stone-100 pt-4">

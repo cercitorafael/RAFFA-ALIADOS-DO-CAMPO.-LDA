@@ -355,7 +355,7 @@ export const PRODUCTS_DATA: ProductItem[] = [
       potentialYield: '25 a 35 Toneladas / ha',
       packaging: 'Envelopes de 10g, 50g e 100g'
     },
-    image: 'https://images.unsplash.com/photo-1596797882870-8c33deeac224?auto=format&fit=crop&w=800&q=80',
+    image: 'https://images.unsplash.com/photo-1594282486552-05b4d80fbb9f?auto=format&fit=crop&w=800&q=80',
     badge: 'Ciclo Precoce',
     popular: false,
   },

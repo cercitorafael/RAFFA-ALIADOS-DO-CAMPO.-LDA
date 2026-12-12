@@ -14,7 +14,6 @@ import {
   HelpCircle
 } from 'lucide-react';
 import { COMPANY_INFO } from '../data/agroData';
-import { saveContactToLocalDB } from '../utils/persistentDB';
 import { saveCloudContact } from '../utils/cloudSync';
 import { StoreMap } from './StoreMap';
 
@@ -39,7 +38,6 @@ export const ContactSection: React.FC<ContactSectionProps> = ({ onOpenQuote }) =
       phone: quickMsg.phone,
       message: quickMsg.message,
     };
-    void saveContactToLocalDB(payload);
     void saveCloudContact(payload);
 
     const text = encodeURIComponent(

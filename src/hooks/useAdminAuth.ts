@@ -1,49 +1,37 @@
-import { useState, useCallback, useEffect } from 'react';
-import {
-  DEFAULT_ADMIN_PIN,
-  getAdminPinSync,
-  loadAdminPinFromStorage,
-  saveAdminPinToStorage,
-} from '../utils/persistentDB';
+import { useState, useCallback } from 'react';
 import { setActiveSessionPin } from '../lib/supabase';
 import { changeCloudAdminPin, verifyCloudAdminPin } from '../utils/cloudSync';
 
-export const ADMIN_SECURITY_PIN = DEFAULT_ADMIN_PIN;
+export const ADMIN_SECURITY_PIN = '4029';
 
 export function useAdminAuth() {
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [authActionTitle, setAuthActionTitle] = useState('Gerir Catálogo');
   const [pendingCallback, setPendingCallback] = useState<(() => void) | null>(null);
-  const [currentPin, setCurrentPin] = useState<string>(() => getAdminPinSync());
+  const [currentPin, setCurrentPin] = useState<string>(ADMIN_SECURITY_PIN);
 
   // Strict PIN Requirement: Always ask for PIN upon every entry/action
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
 
-  useEffect(() => {
-    let active = true;
-    loadAdminPinFromStorage().then((pin) => {
-      if (active) setCurrentPin(pin);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const checkOrPromptAuth = useCallback(
+    (actionTitle: string, onAuthorized: () => void) => {
+      if (isAuthenticated) {
+        onAuthorized();
+        return;
+      }
 
-  const checkOrPromptAuth = useCallback((actionTitle: string, onAuthorized: () => void) => {
-    if (isAuthenticated) {
-      onAuthorized();
-      return;
-    }
-
-    setAuthActionTitle(actionTitle);
-    setPendingCallback(() => onAuthorized);
-    setIsAuthModalOpen(true);
-  }, [isAuthenticated]);
+      setAuthActionTitle(actionTitle);
+      setPendingCallback(() => onAuthorized);
+      setIsAuthModalOpen(true);
+    },
+    [isAuthenticated]
+  );
 
   const handleAuthSuccess = useCallback(
     (verifiedPin?: string) => {
       if (verifiedPin) {
         setActiveSessionPin(verifiedPin);
+        setCurrentPin(verifiedPin);
       }
       setIsAuthenticated(true);
       if (pendingCallback) {
@@ -64,25 +52,26 @@ export function useAdminAuth() {
     setActiveSessionPin(null);
   }, []);
 
-  const verifyPin = useCallback(async (candidate: string): Promise<boolean> => {
-    const cloudResult = await verifyCloudAdminPin(candidate);
-    if (cloudResult === true) {
-      setActiveSessionPin(candidate);
-      setCurrentPin(candidate);
-      return true;
-    }
-    if (cloudResult === false) {
-      return false;
-    }
+  const verifyPin = useCallback(
+    async (candidate: string): Promise<boolean> => {
+      const cloudResult = await verifyCloudAdminPin(candidate);
+      if (cloudResult === true) {
+        setActiveSessionPin(candidate);
+        setCurrentPin(candidate);
+        return true;
+      }
+      if (cloudResult === false) {
+        return false;
+      }
 
-    const latestPin = await loadAdminPinFromStorage();
-    setCurrentPin(latestPin);
-    if (candidate === latestPin) {
-      setActiveSessionPin(candidate);
-      return true;
-    }
-    return false;
-  }, []);
+      if (candidate === currentPin) {
+        setActiveSessionPin(candidate);
+        return true;
+      }
+      return false;
+    },
+    [currentPin]
+  );
 
   const changeAdminPin = useCallback(
     async (oldPin: string, newPin: string): Promise<{ ok: boolean; error?: string }> => {
@@ -91,8 +80,7 @@ export function useAdminAuth() {
       }
 
       const cloudVerified = await verifyCloudAdminPin(oldPin);
-      const latestLocalPin = await loadAdminPinFromStorage();
-      const oldMatches = cloudVerified === true || (cloudVerified === null && oldPin === latestLocalPin);
+      const oldMatches = cloudVerified === true || (cloudVerified === null && oldPin === currentPin);
 
       if (!oldMatches) {
         return { ok: false, error: 'O PIN atual está incorreto.' };
@@ -107,15 +95,11 @@ export function useAdminAuth() {
         };
       }
 
-      const saved = await saveAdminPinToStorage(newPin);
-      if (!saved) {
-        return { ok: false, error: 'Não foi possível guardar o novo PIN localmente.' };
-      }
       setActiveSessionPin(newPin);
       setCurrentPin(newPin);
       return { ok: true };
     },
-    []
+    [currentPin]
   );
 
   return {
@@ -131,5 +115,3 @@ export function useAdminAuth() {
     changeAdminPin,
   };
 }
-
-
