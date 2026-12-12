@@ -1,8 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { ProductItem } from '../types';
 import { PRODUCTS_DATA } from '../data/agroData';
-import { auth } from '../firebase';
-import { useFirebaseAuth } from '../contexts/FirebaseAuthContext';
+import { isSupabaseConfigured } from '../lib/supabase';
 import {
   loadProductsFromStorage,
   saveProductsToStorage,
@@ -35,7 +34,6 @@ export interface CloudOpResult {
 }
 
 export function useProductsCatalog() {
-  const { isCloudAdmin } = useFirebaseAuth();
 
   const [products, setProducts] = useState<ProductItem[]>(() => {
     // Initial synchronous read from fast LocalStorage cache while IndexedDB & Firestore load
@@ -188,13 +186,11 @@ export function useProductsCatalog() {
     void saveProductsToStorage(products);
   }, [products, isLoaded]);
 
-  // Publish full local catalog to Firestore (used on initial cloud seed or explicit sync button)
   const syncAllToCloud = useCallback(
     async (overrideProducts?: ProductItem[]): Promise<CloudOpResult> => {
-      if (!auth.currentUser || !isCloudAdmin) {
+      if (!isSupabaseConfigured) {
         return {
           syncedToCloud: false,
-          cloudError: 'Sessão Google de administrador não iniciada.',
         };
       }
 
@@ -207,14 +203,14 @@ export function useProductsCatalog() {
         setIsCloudInitialized(true);
         return { syncedToCloud: true };
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Erro ao sincronizar catálogo na nuvem.';
+        const msg = err instanceof Error ? err.message : 'Erro ao sincronizar catálogo no Supabase.';
         setLastCloudError(msg);
         return { syncedToCloud: false, cloudError: msg };
       } finally {
         setIsCloudSyncing(false);
       }
     },
-    [isCloudAdmin]
+    []
   );
 
   // Add new product (IndexedDB + Firestore cloud)
@@ -240,7 +236,7 @@ export function useProductsCatalog() {
       await saveUserProductToVault(productWithId);
       await saveProductsToStorage(nextList);
 
-      if (auth.currentUser && isCloudAdmin) {
+      if (isSupabaseConfigured) {
         setIsCloudSyncing(true);
         setLastCloudError(null);
         try {
@@ -253,7 +249,7 @@ export function useProductsCatalog() {
           }
           return { product: productWithId, syncedToCloud: true };
         } catch (err) {
-          const msg = err instanceof Error ? err.message : 'Falha ao guardar produto na nuvem.';
+          const msg = err instanceof Error ? err.message : 'Falha ao guardar produto no Supabase.';
           setLastCloudError(msg);
           return { product: productWithId, syncedToCloud: false, cloudError: msg };
         } finally {
@@ -263,7 +259,7 @@ export function useProductsCatalog() {
 
       return { product: productWithId, syncedToCloud: false };
     },
-    [isCloudAdmin]
+    []
   );
 
   // Update existing product (IndexedDB + Firestore cloud)
@@ -295,7 +291,7 @@ export function useProductsCatalog() {
       }
       await saveProductsToStorage(nextList);
 
-      if (updatedProduct && auth.currentUser && isCloudAdmin) {
+      if (updatedProduct && isSupabaseConfigured) {
         setIsCloudSyncing(true);
         setLastCloudError(null);
         try {
@@ -308,7 +304,7 @@ export function useProductsCatalog() {
           }
           return { syncedToCloud: true };
         } catch (err) {
-          const msg = err instanceof Error ? err.message : 'Falha ao atualizar produto na nuvem.';
+          const msg = err instanceof Error ? err.message : 'Falha ao atualizar produto no Supabase.';
           setLastCloudError(msg);
           return { syncedToCloud: false, cloudError: msg };
         } finally {
@@ -318,10 +314,10 @@ export function useProductsCatalog() {
 
       return { syncedToCloud: false };
     },
-    [isCloudAdmin]
+    []
   );
 
-  // Delete a single product permanently (IndexedDB + Firestore cloud)
+  // Delete a single product permanently (IndexedDB + background Supabase sync)
   const deleteProduct = useCallback(
     async (id: string): Promise<CloudOpResult> => {
       hasMutatedRef.current = true;
@@ -330,7 +326,7 @@ export function useProductsCatalog() {
       setProducts(nextList);
       await deleteProductPermanently(id);
 
-      if (auth.currentUser && isCloudAdmin) {
+      if (isSupabaseConfigured) {
         setIsCloudSyncing(true);
         setLastCloudError(null);
         try {
@@ -343,7 +339,7 @@ export function useProductsCatalog() {
           }
           return { syncedToCloud: true };
         } catch (err) {
-          const msg = err instanceof Error ? err.message : 'Falha ao eliminar produto na nuvem.';
+          const msg = err instanceof Error ? err.message : 'Falha ao eliminar produto no Supabase.';
           setLastCloudError(msg);
           return { syncedToCloud: false, cloudError: msg };
         } finally {
@@ -353,7 +349,7 @@ export function useProductsCatalog() {
 
       return { syncedToCloud: false };
     },
-    [isCloudAdmin]
+    []
   );
 
   // Delete all products permanently
@@ -364,7 +360,7 @@ export function useProductsCatalog() {
     setProducts([]);
     await clearAllProductsFromStorage(allIds);
 
-    if (auth.currentUser && isCloudAdmin) {
+    if (isSupabaseConfigured) {
       setIsCloudSyncing(true);
       setLastCloudError(null);
       try {
@@ -373,7 +369,7 @@ export function useProductsCatalog() {
         setIsCloudInitialized(true);
         return { syncedToCloud: true };
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Falha ao esvaziar catálogo na nuvem.';
+        const msg = err instanceof Error ? err.message : 'Falha ao esvaziar catálogo no Supabase.';
         setLastCloudError(msg);
         return { syncedToCloud: false, cloudError: msg };
       } finally {
@@ -382,7 +378,7 @@ export function useProductsCatalog() {
     }
 
     return { syncedToCloud: false };
-  }, [isCloudAdmin]);
+  }, []);
 
   // Delete multiple selected products permanently
   const deleteMultipleProducts = useCallback(
@@ -394,7 +390,7 @@ export function useProductsCatalog() {
       setProducts(nextList);
       await deleteMultipleProductsPermanently(idsToDelete);
 
-      if (auth.currentUser && isCloudAdmin) {
+      if (isSupabaseConfigured) {
         setIsCloudSyncing(true);
         setLastCloudError(null);
         try {
@@ -407,7 +403,7 @@ export function useProductsCatalog() {
           }
           return { syncedToCloud: true };
         } catch (err) {
-          const msg = err instanceof Error ? err.message : 'Falha ao eliminar produtos na nuvem.';
+          const msg = err instanceof Error ? err.message : 'Falha ao eliminar produtos no Supabase.';
           setLastCloudError(msg);
           return { syncedToCloud: false, cloudError: msg };
         } finally {
@@ -417,7 +413,7 @@ export function useProductsCatalog() {
 
       return { syncedToCloud: false };
     },
-    [isCloudAdmin]
+    []
   );
 
   const duplicateProduct = useCallback(
@@ -442,7 +438,7 @@ export function useProductsCatalog() {
       await saveUserProductToVault(duplicated);
       await saveProductsToStorage(nextList);
 
-      if (auth.currentUser && isCloudAdmin) {
+      if (isSupabaseConfigured) {
         setIsCloudSyncing(true);
         try {
           if (!cloudInitializedRef.current) {
@@ -453,7 +449,7 @@ export function useProductsCatalog() {
             await upsertCloudProduct(duplicated);
           }
         } catch (err) {
-          setLastCloudError(err instanceof Error ? err.message : 'Falha ao duplicar produto na nuvem.');
+          setLastCloudError(err instanceof Error ? err.message : 'Falha ao duplicar produto no Supabase.');
         } finally {
           setIsCloudSyncing(false);
         }
@@ -461,7 +457,7 @@ export function useProductsCatalog() {
 
       return duplicated;
     },
-    [isCloudAdmin]
+    []
   );
 
   const resetToDefault = useCallback(
@@ -483,13 +479,13 @@ export function useProductsCatalog() {
       setProducts(nextList);
       await saveProductsToStorage(nextList);
 
-      if (auth.currentUser && isCloudAdmin) {
+      if (isSupabaseConfigured) {
         return await syncAllToCloud(nextList);
       }
 
       return { syncedToCloud: false };
     },
-    [isCloudAdmin, syncAllToCloud]
+    [syncAllToCloud]
   );
 
   const importCatalog = useCallback(
@@ -508,13 +504,13 @@ export function useProductsCatalog() {
       setProducts(normalized);
       await saveProductsToStorage(normalized);
 
-      if (auth.currentUser && isCloudAdmin) {
+      if (isSupabaseConfigured) {
         return await syncAllToCloud(normalized);
       }
 
       return { syncedToCloud: false };
     },
-    [isCloudAdmin, syncAllToCloud]
+    [syncAllToCloud]
   );
 
   const exportCatalogJSON = useCallback(() => {

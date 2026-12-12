@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { FeaturedInfoItem } from '../types';
-import { auth } from '../firebase';
-import { useFirebaseAuth } from '../contexts/FirebaseAuthContext';
+import { isSupabaseConfigured } from '../lib/supabase';
 import {
   loadFeaturedInfoFromLocalStorageSync,
   loadFeaturedInfoFromStorage,
@@ -21,7 +20,6 @@ import {
 } from '../utils/cloudSync';
 
 export function useFeaturedInfo() {
-  const { isCloudAdmin } = useFirebaseAuth();
 
   const [featuredItems, setFeaturedItems] = useState<FeaturedInfoItem[]>(() =>
     loadFeaturedInfoFromLocalStorageSync()
@@ -125,14 +123,14 @@ export function useFeaturedInfo() {
   }, [featuredItems, isLoading]);
 
   const syncFeaturedToCloud = useCallback(async () => {
-    if (!auth.currentUser || !isCloudAdmin) return false;
+    if (!isSupabaseConfigured) return false;
     await syncFeaturedInfoToCloud(featuredRef.current);
     cloudInitializedRef.current = true;
     setIsCloudInitialized(true);
     return true;
-  }, [isCloudAdmin]);
+  }, []);
 
-  // Add new featured info (IndexedDB + Firestore cloud)
+  // Add new featured info (IndexedDB + Supabase cloud)
   const addFeaturedItem = useCallback(
     async (newItem: Omit<FeaturedInfoItem, 'id' | 'createdAt'>) => {
       hasMutatedRef.current = true;
@@ -148,7 +146,7 @@ export function useFeaturedInfo() {
       setFeaturedItems(nextList);
       await upsertFeaturedInfoToStorage(createdItem);
 
-      if (auth.currentUser && isCloudAdmin) {
+      if (isSupabaseConfigured) {
         try {
           if (!cloudInitializedRef.current) {
             await syncFeaturedInfoToCloud(nextList);
@@ -157,14 +155,17 @@ export function useFeaturedInfo() {
           } else {
             await upsertCloudFeaturedInfo(createdItem);
           }
+          return { item: createdItem, syncedToCloud: true };
         } catch (err) {
-          console.warn('Falha ao gravar destaque na nuvem:', err);
+          const msg = err instanceof Error ? err.message : 'Falha ao gravar destaque no Supabase.';
+          console.warn('Falha ao gravar destaque no Supabase:', err);
+          return { item: createdItem, syncedToCloud: false, cloudError: msg };
         }
       }
 
-      return createdItem;
+      return { item: createdItem, syncedToCloud: false };
     },
-    [isCloudAdmin]
+    []
   );
 
   // Update existing featured info
@@ -185,7 +186,7 @@ export function useFeaturedInfo() {
 
       if (updatedObj) {
         await upsertFeaturedInfoToStorage(updatedObj);
-        if (auth.currentUser && isCloudAdmin) {
+        if (isSupabaseConfigured) {
           try {
             if (!cloudInitializedRef.current) {
               await syncFeaturedInfoToCloud(nextList);
@@ -194,13 +195,17 @@ export function useFeaturedInfo() {
             } else {
               await upsertCloudFeaturedInfo(updatedObj);
             }
+            return { syncedToCloud: true };
           } catch (err) {
-            console.warn('Falha ao atualizar destaque na nuvem:', err);
+            const msg = err instanceof Error ? err.message : 'Falha ao atualizar destaque no Supabase.';
+            console.warn('Falha ao atualizar destaque no Supabase:', err);
+            return { syncedToCloud: false, cloudError: msg };
           }
         }
       }
+      return { syncedToCloud: false };
     },
-    [isCloudAdmin]
+    []
   );
 
   // Toggle active status (sair no destaque)
@@ -221,7 +226,7 @@ export function useFeaturedInfo() {
 
       if (targetItem) {
         await upsertFeaturedInfoToStorage(targetItem);
-        if (auth.currentUser && isCloudAdmin) {
+        if (isSupabaseConfigured) {
           try {
             if (!cloudInitializedRef.current) {
               await syncFeaturedInfoToCloud(nextList);
@@ -230,13 +235,17 @@ export function useFeaturedInfo() {
             } else {
               await upsertCloudFeaturedInfo(targetItem);
             }
+            return { syncedToCloud: true };
           } catch (err) {
-            console.warn('Falha ao atualizar visibilidade na nuvem:', err);
+            const msg = err instanceof Error ? err.message : 'Falha ao atualizar visibilidade no Supabase.';
+            console.warn('Falha ao atualizar visibilidade no Supabase:', err);
+            return { syncedToCloud: false, cloudError: msg };
           }
         }
       }
+      return { syncedToCloud: false };
     },
-    [isCloudAdmin]
+    []
   );
 
   // Delete featured info permanently
@@ -248,7 +257,7 @@ export function useFeaturedInfo() {
       setFeaturedItems(nextList);
       await deleteFeaturedInfoPermanently(id);
 
-      if (auth.currentUser && isCloudAdmin) {
+      if (isSupabaseConfigured) {
         try {
           if (!cloudInitializedRef.current) {
             await syncFeaturedInfoToCloud(nextList);
@@ -257,12 +266,16 @@ export function useFeaturedInfo() {
           } else {
             await deleteCloudFeaturedInfo(id);
           }
+          return { syncedToCloud: true };
         } catch (err) {
-          console.warn('Falha ao eliminar destaque na nuvem:', err);
+          const msg = err instanceof Error ? err.message : 'Falha ao eliminar destaque no Supabase.';
+          console.warn('Falha ao eliminar destaque no Supabase:', err);
+          return { syncedToCloud: false, cloudError: msg };
         }
       }
+      return { syncedToCloud: false };
     },
-    [isCloudAdmin]
+    []
   );
 
   // Reset to default
@@ -272,16 +285,16 @@ export function useFeaturedInfo() {
     featuredRef.current = defaults;
     setFeaturedItems(defaults);
 
-    if (auth.currentUser && isCloudAdmin) {
+    if (isSupabaseConfigured) {
       try {
         await syncFeaturedInfoToCloud(defaults);
         cloudInitializedRef.current = true;
         setIsCloudInitialized(true);
       } catch (err) {
-        console.warn('Falha ao restaurar destaques na nuvem:', err);
+        console.warn('Falha ao restaurar destaques no Supabase:', err);
       }
     }
-  }, [isCloudAdmin]);
+  }, []);
 
   const activeFeaturedItems = featuredItems.filter((item) => item.isActive);
 

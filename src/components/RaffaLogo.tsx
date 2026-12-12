@@ -4,6 +4,7 @@ import { useBrandConfig } from '../hooks/useBrandConfig';
 import { LogoEditorModal } from './LogoEditorModal';
 import { OfficialRaffaEmblem } from './OfficialRaffaEmblem';
 import { AdminAuthModal } from './AdminAuthModal';
+import { setActiveSessionPin } from '../lib/supabase';
 
 interface RaffaLogoProps {
   size?: 'sm' | 'md' | 'lg' | 'xl';
@@ -124,7 +125,10 @@ export const RaffaLogo: React.FC<RaffaLogoProps> = ({
       {isEditorOpen && (
         <LogoEditorModal
           isOpen={isEditorOpen}
-          onClose={() => setIsEditorOpen(false)}
+          onClose={() => {
+            setIsEditorOpen(false);
+            setActiveSessionPin(null);
+          }}
           currentLogo={logoImage}
           onSaveLogo={(url) => updateLogo(url)}
           onResetLogo={() => removeCustomLogo()}

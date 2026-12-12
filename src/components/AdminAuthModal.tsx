@@ -1,13 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Lock, KeyRound, X, AlertCircle, CheckCircle2, Cloud, CloudOff } from 'lucide-react';
-import { getAdminPinSync, loadAdminPinFromStorage } from '../utils/persistentDB';
-import { useFirebaseAuth } from '../contexts/FirebaseAuthContext';
+import { Lock, KeyRound, X, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { getAdminPinSync, loadAdminPinFromStorage, saveAdminPinToStorage } from '../utils/persistentDB';
+import { setActiveSessionPin } from '../lib/supabase';
+import { verifyCloudAdminPin } from '../utils/cloudSync';
 
 interface AdminAuthModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSuccess: () => void;
+  onSuccess: (verifiedPin?: string) => void;
   actionTitle?: string;
 }
 
@@ -22,14 +23,6 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
   const [error, setError] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
-  const {
-    user,
-    isCloudAdmin,
-    isSigningIn,
-    signInWithGoogle,
-    unauthorizedDomainHost,
-    firebaseProjectId,
-  } = useFirebaseAuth();
 
   useEffect(() => {
     if (isOpen) {
@@ -48,10 +41,23 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
   if (!isOpen || typeof document === 'undefined') return null;
 
   const handleVerify = async (codeToTest: string) => {
-    const latestPin = await loadAdminPinFromStorage().catch(() => expectedPin);
-    if (codeToTest === latestPin) {
+    const cloudMatches = await verifyCloudAdminPin(codeToTest);
+    let isValid = false;
+
+    if (cloudMatches === true) {
+      isValid = true;
+      void saveAdminPinToStorage(codeToTest);
+    } else if (cloudMatches === false) {
+      isValid = false;
+    } else {
+      const latestPin = await loadAdminPinFromStorage().catch(() => expectedPin);
+      isValid = codeToTest === latestPin;
+    }
+
+    if (isValid) {
+      setActiveSessionPin(codeToTest);
       setError(false);
-      onSuccess();
+      onSuccess(codeToTest);
       onClose();
     } else {
       setError(true);
@@ -238,48 +244,6 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
             <CheckCircle2 className="w-4 h-4" />
             <span>Confirmar Código de Acesso</span>
           </button>
-
-          {/* Subtle Cloud Sync Status */}
-          <div className="mt-4 pt-3 border-t border-stone-100 space-y-2 text-[11px]">
-            <div className="flex items-center justify-between gap-2">
-              {isCloudAdmin ? (
-                <div className="flex items-center gap-1.5 text-emerald-700 font-semibold">
-                  <Cloud className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">Nuvem ativa ({user?.email})</span>
-                </div>
-              ) : (
-                <>
-                  <div className="flex items-center gap-1.5 text-amber-700 font-medium">
-                    <CloudOff className="w-3.5 h-3.5 shrink-0" />
-                    <span>Nuvem não ligada</span>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={isSigningIn}
-                    onClick={() => void signInWithGoogle()}
-                    className="text-emerald-800 hover:text-emerald-950 font-bold underline cursor-pointer shrink-0 disabled:opacity-50"
-                  >
-                    {isSigningIn ? 'A ligar...' : 'Ligar Google'}
-                  </button>
-                </>
-              )}
-            </div>
-            {unauthorizedDomainHost && firebaseProjectId && (
-              <div className="bg-red-50 border border-red-200 rounded-xl p-2 text-[10px] text-red-900 space-y-1">
-                <div>
-                  Autorize <strong>{unauthorizedDomainHost}</strong> 1 vez no Firebase:
-                </div>
-                <a
-                  href={`https://console.firebase.google.com/project/${firebaseProjectId}/authentication/settings`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-block font-bold underline text-emerald-900"
-                >
-                  Abrir Authorized Domains no Firebase →
-                </a>
-              </div>
-            )}
-          </div>
         </div>
       </div>
     </div>,

@@ -23,30 +23,18 @@ import { useAdminAuth } from './hooks/useAdminAuth';
 import { useFeaturedInfo } from './hooks/useFeaturedInfo';
 import { useBrandConfig } from './hooks/useBrandConfig';
 import { useCart } from './hooks/useCart';
-import { useFirebaseAuth } from './contexts/FirebaseAuthContext';
+import { isSupabaseConfigured } from './lib/supabase';
 import { ProductItem, FeaturedInfoItem } from './types';
 
 export default function App() {
   const [isQuoteOpen, setIsQuoteOpen] = useState<boolean>(false);
   const [quoteInitialProduct, setQuoteInitialProduct] = useState<string>('');
 
-  const {
-    user: cloudUser,
-    isCloudAdmin,
-    authError: cloudAuthError,
-    unauthorizedDomainHost,
-    firebaseProjectId,
-    isSigningIn: isSigningInCloud,
-    signInWithGoogle,
-    signOutCloud,
-  } = useFirebaseAuth();
-
   // CRUD Catalog State & Hook
   const {
     products,
     hasCloudLoaded,
     isCloudInitialized,
-    isCloudSyncing,
     syncAllToCloud,
     addProduct,
     updateProduct,
@@ -76,6 +64,7 @@ export default function App() {
 
   // Admin PIN Auth Hook
   const {
+    isAuthenticated,
     isAuthModalOpen,
     authActionTitle,
     checkOrPromptAuth,
@@ -142,30 +131,34 @@ export default function App() {
   const autoSeededCatalogRef = React.useRef(false);
   const autoSeededFeaturedRef = React.useRef(false);
 
-  // Automatically publish existing local catalog & featured items on first Google Admin login
+  // Automatically seed initial catalog, featured info & logo to Supabase once admin unlocks with PIN
   useEffect(() => {
-    if (!isCloudAdmin) {
-      autoSeededCatalogRef.current = false;
-      autoSeededFeaturedRef.current = false;
+    if (!isSupabaseConfigured || !isAuthenticated) {
       return;
     }
 
     if (hasCloudLoaded && !isCloudInitialized && !autoSeededCatalogRef.current) {
       autoSeededCatalogRef.current = true;
       void syncAllToCloud().then((res) => {
-        if (res.syncedToCloud) {
-          showToast('Catálogo sincronizado automaticamente! Todas as próximas gravações atualizam o site ao vivo.');
+        if (res.cloudError) {
+          console.warn('Sincronização automática em segundo plano (catálogo):', res.cloudError);
+          autoSeededCatalogRef.current = false;
         }
       });
     }
 
     if (hasFeaturedCloudLoaded && !isFeaturedCloudInitialized && !autoSeededFeaturedRef.current) {
       autoSeededFeaturedRef.current = true;
-      void syncFeaturedToCloud();
-      void syncLogoToCloud();
+      void syncFeaturedToCloud().catch((err) => {
+        console.warn('Sincronização automática em segundo plano (destaques):', err);
+        autoSeededFeaturedRef.current = false;
+      });
+      void syncLogoToCloud().catch((err) => {
+        console.warn('Sincronização automática em segundo plano (logótipo):', err);
+      });
     }
   }, [
-    isCloudAdmin,
+    isAuthenticated,
     hasCloudLoaded,
     isCloudInitialized,
     hasFeaturedCloudLoaded,
@@ -227,69 +220,61 @@ export default function App() {
   const handleDeleteProductProtected = (id: string) => {
     checkOrPromptAuth('Eliminar Produto na Totalidade', async () => {
       const target = products.find(p => p.id === id);
-      await deleteProduct(id);
-      showToast(`Produto "${target?.name || ''}" eliminado na totalidade com sucesso.`);
+      const res = await deleteProduct(id);
+      if (res.cloudError) {
+        showToast(`"${target?.name || ''}" removido localmente. Supabase: ${res.cloudError}`);
+      } else {
+        showToast(`Produto "${target?.name || ''}" eliminado na totalidade com sucesso.`);
+      }
     });
   };
 
   const handleDeleteAllProductsProtected = () => {
     checkOrPromptAuth('Eliminar Todos os Produtos na Totalidade', async () => {
-      await deleteAllProducts();
-      showToast('Todos os produtos foram eliminados do catálogo na totalidade.');
+      const res = await deleteAllProducts();
+      if (res.cloudError) {
+        showToast(`Catálogo limpo localmente. Supabase: ${res.cloudError}`);
+      } else {
+        showToast('Todos os produtos foram eliminados do catálogo na totalidade.');
+      }
     });
   };
 
   const handleDeleteMultipleProductsProtected = (ids: string[]) => {
     checkOrPromptAuth(`Eliminar ${ids.length} Produtos na Totalidade`, async () => {
-      await deleteMultipleProducts(ids);
-      showToast(`${ids.length} produto(s) eliminado(s) na totalidade.`);
+      const res = await deleteMultipleProducts(ids);
+      if (res.cloudError) {
+        showToast(`${ids.length} produto(s) removidos localmente. Supabase: ${res.cloudError}`);
+      } else {
+        showToast(`${ids.length} produto(s) eliminado(s) na totalidade.`);
+      }
     });
   };
 
   const handleSaveProduct = async (productData: Omit<ProductItem, 'id'> & { id?: string }) => {
     if (productData.id) {
       const res = await updateProduct(productData.id, productData);
-      if (res.syncedToCloud) {
-        showToast(`"${productData.name}" atualizado e publicado na nuvem!`);
-      } else if (res.cloudError) {
-        showToast(`"${productData.name}" guardado localmente (aviso nuvem: ${res.cloudError}).`);
+      if (res.cloudError) {
+        showToast(`"${productData.name}" guardado localmente. Supabase: ${res.cloudError}`);
+      } else if (res.syncedToCloud) {
+        showToast(`"${productData.name}" atualizado e sincronizado com o Supabase!`);
       } else {
-        showToast(`"${productData.name}" guardado localmente. Entre com Google Admin para publicar no Vercel.`);
+        showToast(`"${productData.name}" atualizado e guardado localmente.`);
       }
     } else {
       const res = await addProduct(productData);
-      if (res.syncedToCloud) {
-        showToast(`Novo produto "${productData.name}" adicionado e publicado na nuvem!`);
-      } else if (res.cloudError) {
-        showToast(`"${productData.name}" guardado localmente (aviso nuvem: ${res.cloudError}).`);
+      if (res.cloudError) {
+        showToast(`"${productData.name}" guardado localmente. Supabase: ${res.cloudError}`);
+      } else if (res.syncedToCloud) {
+        showToast(`Novo produto "${productData.name}" gravado no Supabase com sucesso!`);
       } else {
-        showToast(`Novo produto "${productData.name}" guardado localmente. Entre com Google Admin para publicar.`);
+        showToast(`Novo produto "${productData.name}" adicionado e guardado localmente.`);
       }
     }
     setIsProductFormOpen(false);
     setEditingProduct(null);
-  };
-
-  const handleSignInCloud = async () => {
-    const res = await signInWithGoogle();
-    if (res.ok && res.isAdmin) {
-      showToast('Sessão Google Admin ligada! Pode agora publicar e sincronizar alterações na nuvem.');
-    } else if (res.error) {
-      showToast(res.error);
-    }
-  };
-
-  const handleSyncAllToCloud = async () => {
-    const res = await syncAllToCloud();
-    try {
-      await Promise.all([syncFeaturedToCloud(), syncLogoToCloud()]);
-    } catch (err) {
-      console.warn('Aviso ao sincronizar destaques/logótipo:', err);
-    }
-    if (res.syncedToCloud) {
-      showToast('Catálogo, preços, fotos e destaques publicados na nuvem para todos os dispositivos!');
-    } else if (res.cloudError) {
-      showToast(`Erro ao sincronizar na nuvem: ${res.cloudError}`);
+    if (!isAdminCatalogOpen) {
+      lockAdminSession();
     }
   };
 
@@ -310,36 +295,47 @@ export default function App() {
 
   const handleToggleFeaturedInfoActiveProtected = (id: string) => {
     checkOrPromptAuth('Alterar Exibição no Destaque', async () => {
-      await toggleFeaturedInfoActive(id);
-      showToast('Estado de exibição no destaque atualizado com sucesso!');
+      const res = await toggleFeaturedInfoActive(id);
+      if (res.cloudError) {
+        showToast(`Visibilidade alterada localmente. Supabase: ${res.cloudError}`);
+      } else {
+        showToast('Estado de exibição no destaque atualizado com sucesso!');
+      }
     });
   };
 
   const handleDeleteFeaturedInfoProtected = (id: string) => {
     checkOrPromptAuth('Eliminar Informação do Destaque', async () => {
-      await deleteFeaturedItem(id);
-      showToast('Informação eliminada com sucesso!');
+      const res = await deleteFeaturedItem(id);
+      if (res.cloudError) {
+        showToast(`Informação eliminada localmente. Supabase: ${res.cloudError}`);
+      } else {
+        showToast('Informação eliminada com sucesso!');
+      }
     });
   };
 
   const handleSaveFeaturedInfo = async (infoData: Omit<FeaturedInfoItem, 'id' | 'createdAt'> & { id?: string }) => {
     if (infoData.id) {
-      await updateFeaturedItem(infoData.id, infoData);
-      showToast(
-        isCloudAdmin
-          ? `Informação "${infoData.title}" atualizada e publicada na nuvem!`
-          : `Informação "${infoData.title}" atualizada localmente!`
-      );
+      const res = await updateFeaturedItem(infoData.id, infoData);
+      if (res.cloudError) {
+        showToast(`"${infoData.title}" guardado localmente. Supabase: ${res.cloudError}`);
+      } else {
+        showToast(`Informação "${infoData.title}" atualizada com sucesso!`);
+      }
     } else {
-      await addFeaturedItem(infoData);
-      showToast(
-        isCloudAdmin
-          ? `Nova informação "${infoData.title}" publicada imediatamente no destaque e na nuvem!`
-          : `Nova informação "${infoData.title}" adicionada localmente ao destaque!`
-      );
+      const res = await addFeaturedItem(infoData);
+      if (res.cloudError) {
+        showToast(`"${infoData.title}" guardado localmente. Supabase: ${res.cloudError}`);
+      } else {
+        showToast(`Nova informação "${infoData.title}" publicada no destaque com sucesso!`);
+      }
     }
     setIsFeaturedInfoModalOpen(false);
     setEditingFeaturedInfo(null);
+    if (!isAdminCatalogOpen) {
+      lockAdminSession();
+    }
   };
 
   const handleAddToCart = (product: ProductItem) => {
@@ -465,17 +461,6 @@ export default function App() {
         onToggleFeaturedInfoActive={handleToggleFeaturedInfoActiveProtected}
         onDeleteFeaturedInfo={handleDeleteFeaturedInfoProtected}
         onChangeAdminPin={changeAdminPin}
-        isCloudAdmin={isCloudAdmin}
-        cloudUserEmail={cloudUser?.email || null}
-        isSigningInCloud={isSigningInCloud}
-        cloudAuthError={cloudAuthError}
-        unauthorizedDomainHost={unauthorizedDomainHost}
-        firebaseProjectId={firebaseProjectId}
-        onSignInCloud={handleSignInCloud}
-        onSignOutCloud={signOutCloud}
-        isCatalogCloudInitialized={isCloudInitialized}
-        isCloudSyncing={isCloudSyncing}
-        onSyncAllToCloud={handleSyncAllToCloud}
       />
 
       {/* CRUD Create/Edit Product Modal */}

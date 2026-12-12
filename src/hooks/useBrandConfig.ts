@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { optimizeImage } from '../utils/imageOptimizer';
-import { auth } from '../firebase';
-import { useFirebaseAuth } from '../contexts/FirebaseAuthContext';
+import { isSupabaseConfigured } from '../lib/supabase';
 import {
   saveBrandLogoToDB,
   loadBrandLogoFromDB,
@@ -25,7 +24,6 @@ const DEFAULT_BRAND_CONFIG: BrandConfig = {
 };
 
 export function useBrandConfig() {
-  const { isCloudAdmin } = useFirebaseAuth();
 
   const [config, setConfig] = useState<BrandConfig>(() => {
     try {
@@ -117,10 +115,10 @@ export function useBrandConfig() {
   }, []);
 
   const syncLogoToCloud = useCallback(async () => {
-    if (!auth.currentUser || !isCloudAdmin || !logoRef.current) return false;
+    if (!isSupabaseConfigured || !logoRef.current) return false;
     await saveCloudBrandLogo(logoRef.current);
     return true;
-  }, [isCloudAdmin]);
+  }, []);
 
   const updateLogo = async (fileOrUrl: File | string): Promise<string> => {
     try {
@@ -135,11 +133,11 @@ export function useBrandConfig() {
       setConfig((prev) => ({ ...prev, logoImage: finalUrl }));
       await saveBrandLogoToDB(finalUrl);
 
-      if (auth.currentUser && isCloudAdmin) {
+      if (isSupabaseConfigured) {
         try {
           await saveCloudBrandLogo(finalUrl);
         } catch (cloudErr) {
-          console.warn('Falha ao gravar logótipo na nuvem:', cloudErr);
+          console.warn('Falha ao gravar logótipo no Supabase:', cloudErr);
         }
       }
 
@@ -155,11 +153,11 @@ export function useBrandConfig() {
     setConfig((prev) => ({ ...prev, logoImage: null }));
     await saveBrandLogoToDB(null);
 
-    if (auth.currentUser && isCloudAdmin) {
+    if (isSupabaseConfigured) {
       try {
         await saveCloudBrandLogo(null);
       } catch (cloudErr) {
-        console.warn('Falha ao remover logótipo na nuvem:', cloudErr);
+        console.warn('Falha ao remover logótipo no Supabase:', cloudErr);
       }
     }
   };

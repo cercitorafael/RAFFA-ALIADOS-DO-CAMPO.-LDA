@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { FirebaseAuthProvider } from './contexts/FirebaseAuthContext';
+import { SupabaseAuthProvider } from './contexts/SupabaseAuthContext';
 import './index.css';
 
 // Register Service Worker for full offline availability of catalog and featured info
@@ -41,9 +41,9 @@ console.error = (...args: unknown[]) => {
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
-      <FirebaseAuthProvider>
+      <SupabaseAuthProvider>
         <App />
-      </FirebaseAuthProvider>
+      </SupabaseAuthProvider>
     </ErrorBoundary>
   </StrictMode>,
 );

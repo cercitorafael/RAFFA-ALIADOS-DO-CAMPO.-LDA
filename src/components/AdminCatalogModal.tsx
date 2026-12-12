@@ -11,7 +11,6 @@ import {
   Search, 
   Filter, 
   CheckCircle, 
-  AlertTriangle,
   Package,
   Layers,
   Sparkles,
@@ -29,14 +28,7 @@ import {
   Mail,
   Megaphone,
   Eye,
-  EyeOff,
-  Cloud,
-  CloudOff,
-  RefreshCw,
-  LogIn,
-  LogOut,
-  ExternalLink,
-  Copy as CopyIcon
+  EyeOff
 } from 'lucide-react';
 import { ContactMessageRecord, FeaturedInfoItem, ProductItem, QuoteRecord } from '../types';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
@@ -56,6 +48,7 @@ import {
   updateCloudContactStatus,
   deleteCloudContact,
 } from '../utils/cloudSync';
+import { isSupabaseConfigured } from '../lib/supabase';
 import { formatMzn } from './CartDrawerModal';
 import { COMPANY_INFO } from '../data/agroData';
 
@@ -78,17 +71,6 @@ interface AdminCatalogModalProps {
   onToggleFeaturedInfoActive?: (id: string) => void;
   onDeleteFeaturedInfo?: (id: string) => void;
   onChangeAdminPin?: (oldPin: string, newPin: string) => Promise<{ ok: boolean; error?: string }>;
-  isCloudAdmin?: boolean;
-  cloudUserEmail?: string | null;
-  isSigningInCloud?: boolean;
-  cloudAuthError?: string | null;
-  unauthorizedDomainHost?: string | null;
-  firebaseProjectId?: string;
-  onSignInCloud?: () => Promise<void>;
-  onSignOutCloud?: () => Promise<void>;
-  isCatalogCloudInitialized?: boolean;
-  isCloudSyncing?: boolean;
-  onSyncAllToCloud?: () => Promise<void>;
 }
 
 export const AdminCatalogModal: React.FC<AdminCatalogModalProps> = ({
@@ -98,7 +80,6 @@ export const AdminCatalogModal: React.FC<AdminCatalogModalProps> = ({
   onAddNew,
   onEdit,
   onDelete,
-  onDeleteAll,
   onDeleteMultiple,
   onDuplicate,
   onResetToDefault,
@@ -110,25 +91,12 @@ export const AdminCatalogModal: React.FC<AdminCatalogModalProps> = ({
   onToggleFeaturedInfoActive,
   onDeleteFeaturedInfo,
   onChangeAdminPin,
-  isCloudAdmin = false,
-  cloudUserEmail = null,
-  isSigningInCloud = false,
-  cloudAuthError = null,
-  unauthorizedDomainHost = null,
-  firebaseProjectId = '',
-  onSignInCloud,
-  onSignOutCloud,
-  isCatalogCloudInitialized = false,
-  isCloudSyncing = false,
-  onSyncAllToCloud,
 }) => {
-  const [domainCopied, setDomainCopied] = useState(false);
   const [activeTab, setActiveTab] = useState<'catalog' | 'featured' | 'history' | 'security'>('catalog');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('todos');
   const [productToDelete, setProductToDelete] = useState<ProductItem | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [isDeleteAllModalOpen, setIsDeleteAllModalOpen] = useState(false);
   const [isDeleteSelectedModalOpen, setIsDeleteSelectedModalOpen] = useState(false);
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
@@ -149,8 +117,8 @@ export const AdminCatalogModal: React.FC<AdminCatalogModalProps> = ({
     const [localQ, localC, cloudQ, cloudC] = await Promise.all([
       loadQuotesFromLocalDB(),
       loadContactsFromLocalDB(),
-      isCloudAdmin ? loadCloudQuotes().catch(() => []) : Promise.resolve([]),
-      isCloudAdmin ? loadCloudContacts().catch(() => []) : Promise.resolve([]),
+      isSupabaseConfigured ? loadCloudQuotes().catch(() => []) : Promise.resolve([]),
+      isSupabaseConfigured ? loadCloudContacts().catch(() => []) : Promise.resolve([]),
     ]);
 
     const qMap = new Map<string, QuoteRecord>();
@@ -162,7 +130,7 @@ export const AdminCatalogModal: React.FC<AdminCatalogModalProps> = ({
     localC.forEach((item) => cMap.set(item.id, item));
     cloudC.forEach((item) => cMap.set(item.id, item));
     setContactsHistory(Array.from(cMap.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)));
-  }, [isCloudAdmin]);
+  }, []);
 
   React.useEffect(() => {
     if (!isOpen) return;
@@ -190,7 +158,7 @@ export const AdminCatalogModal: React.FC<AdminCatalogModalProps> = ({
   const handleToggleQuoteStatus = async (q: QuoteRecord) => {
     const nextStatus = q.status === 'resolved' ? 'pending' : 'resolved';
     await updateQuoteStatusInLocalDB(q.id, nextStatus);
-    if (isCloudAdmin) {
+    if (isSupabaseConfigured) {
       await updateCloudQuoteStatus(q.id, nextStatus).catch((err) => console.warn(err));
     }
     await refreshHistory();
@@ -199,7 +167,7 @@ export const AdminCatalogModal: React.FC<AdminCatalogModalProps> = ({
 
   const handleDeleteQuote = async (id: string) => {
     await deleteQuoteFromLocalDB(id);
-    if (isCloudAdmin) {
+    if (isSupabaseConfigured) {
       await deleteCloudQuote(id).catch((err) => console.warn(err));
     }
     await refreshHistory();
@@ -209,7 +177,7 @@ export const AdminCatalogModal: React.FC<AdminCatalogModalProps> = ({
   const handleToggleContactStatus = async (c: ContactMessageRecord) => {
     const nextStatus = c.status === 'resolved' ? 'pending' : 'resolved';
     await updateContactStatusInLocalDB(c.id, nextStatus);
-    if (isCloudAdmin) {
+    if (isSupabaseConfigured) {
       await updateCloudContactStatus(c.id, nextStatus).catch((err) => console.warn(err));
     }
     await refreshHistory();
@@ -218,7 +186,7 @@ export const AdminCatalogModal: React.FC<AdminCatalogModalProps> = ({
 
   const handleDeleteContact = async (id: string) => {
     await deleteContactFromLocalDB(id);
-    if (isCloudAdmin) {
+    if (isSupabaseConfigured) {
       await deleteCloudContact(id).catch((err) => console.warn(err));
     }
     await refreshHistory();
@@ -322,17 +290,6 @@ export const AdminCatalogModal: React.FC<AdminCatalogModalProps> = ({
     showNotification(`Semente "${target?.name || ''}" eliminada na totalidade do sistema.`);
   };
 
-  const handleDeleteAllConfirmed = () => {
-    if (onDeleteAll) {
-      onDeleteAll();
-    } else {
-      products.forEach(p => onDelete(p.id));
-    }
-    setIsDeleteAllModalOpen(false);
-    setSelectedIds(new Set());
-    showNotification('Todos os produtos foram eliminados do catálogo na totalidade.');
-  };
-
   const handleDeleteSelectedConfirmed = () => {
     const ids = Array.from(selectedIds);
     if (ids.length === 0) return;
@@ -344,14 +301,6 @@ export const AdminCatalogModal: React.FC<AdminCatalogModalProps> = ({
     setIsDeleteSelectedModalOpen(false);
     setSelectedIds(new Set());
     showNotification(`${ids.length} produto(s) eliminado(s) na totalidade.`);
-  };
-
-  const toggleSelectAll = () => {
-    if (selectedIds.size === filteredProducts.length && filteredProducts.length > 0) {
-      setSelectedIds(new Set());
-    } else {
-      setSelectedIds(new Set(filteredProducts.map(p => p.id)));
-    }
   };
 
   const toggleSelectItem = (id: string) => {
@@ -485,138 +434,6 @@ export const AdminCatalogModal: React.FC<AdminCatalogModalProps> = ({
             </button>
           </div>
 
-          {/* Cloud Persistence / Vercel Sync Status Bar */}
-          <div
-            className={`px-5 py-2.5 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shrink-0 ${
-              isCloudAdmin
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
-                : 'bg-amber-50 border-amber-200 text-amber-950'
-            }`}
-          >
-            <div className="flex items-start sm:items-center gap-2.5 min-w-0">
-              {isCloudAdmin ? (
-                <Cloud className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5 sm:mt-0" />
-              ) : (
-                <CloudOff className="w-4 h-4 text-amber-700 shrink-0 mt-0.5 sm:mt-0" />
-              )}
-              <div className="text-xs leading-snug">
-                {isCloudAdmin ? (
-                  <>
-                    <span className="font-bold text-emerald-900">
-                      Nuvem Ativa ({cloudUserEmail})
-                    </span>
-                    <span className="text-emerald-800 ml-1.5">
-                      {!isCatalogCloudInitialized
-                        ? '— A sincronizar automaticamente as suas alterações locais com a nuvem...'
-                        : '— Tudo o que adicionar, editar ou eliminar é atualizado no site automaticamente assim que gravar.'}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <span className="font-bold text-amber-950">
-                      Modo Apenas Local neste navegador:
-                    </span>
-                    <span className="text-amber-900 ml-1">
-                      Entre com o Google Admin ({COMPANY_INFO.email}) para que cada gravação atualize automaticamente o site no Vercel para todos.
-                    </span>
-                  </>
-                )}
-                {cloudAuthError && (
-                  <div className="mt-1.5 text-[11px] font-bold text-red-700 space-y-1.5">
-                    <div>{cloudAuthError}</div>
-                    {unauthorizedDomainHost && (
-                      <div className="bg-white/90 border border-red-200 rounded-xl p-2.5 text-stone-800 font-medium space-y-2">
-                        <div>
-                          Só precisa de fazer isto <strong>1 vez</strong>: abra as definições do Firebase abaixo, em <strong>Authorized domains</strong> clique em <strong>Add domain</strong> e adicione <code className="bg-stone-100 px-1.5 py-0.5 rounded font-bold text-stone-900">{unauthorizedDomainHost}</code>.
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              void navigator.clipboard?.writeText(unauthorizedDomainHost);
-                              setDomainCopied(true);
-                              setTimeout(() => setDomainCopied(false), 2500);
-                            }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-[11px] font-bold cursor-pointer"
-                          >
-                            <CopyIcon className="w-3 h-3" />
-                            <span>{domainCopied ? 'Domínio Copiado!' : `Copiar "${unauthorizedDomainHost}"`}</span>
-                          </button>
-                          {firebaseProjectId && (
-                            <a
-                              href={`https://console.firebase.google.com/project/${firebaseProjectId}/authentication/settings`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-stone-950 text-[11px] font-black"
-                            >
-                              <span>Abrir Firebase Console (Authorized Domains)</span>
-                              <ExternalLink className="w-3 h-3" />
-                            </a>
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {isCloudAdmin ? (
-                <>
-                  {onSyncAllToCloud && (
-                    <button
-                      type="button"
-                      disabled={isCloudSyncing}
-                      onClick={() => void onSyncAllToCloud()}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold shadow-sm transition-all cursor-pointer disabled:opacity-60 ${
-                        !isCatalogCloudInitialized
-                          ? 'bg-amber-400 hover:bg-amber-300 text-stone-950 animate-pulse'
-                          : 'bg-emerald-700 hover:bg-emerald-800 text-white'
-                      }`}
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${isCloudSyncing ? 'animate-spin' : ''}`} />
-                      <span>
-                        {isCloudSyncing
-                          ? 'A sincronizar...'
-                          : !isCatalogCloudInitialized
-                          ? 'Publicar Catálogo Local na Nuvem'
-                          : 'Sincronizar Tudo → Nuvem'}
-                      </span>
-                    </button>
-                  )}
-                  {onSignOutCloud && (
-                    <button
-                      type="button"
-                      onClick={() => void onSignOutCloud()}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white hover:bg-stone-100 border border-emerald-200 text-emerald-900 text-xs font-semibold cursor-pointer"
-                      title="Terminar sessão Google Admin"
-                    >
-                      <LogOut className="w-3.5 h-3.5" />
-                      <span>Sair Google</span>
-                    </button>
-                  )}
-                </>
-              ) : (
-                onSignInCloud && (
-                  <button
-                    type="button"
-                    disabled={isSigningInCloud}
-                    onClick={() => void onSignInCloud()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-bold shadow-sm transition-colors cursor-pointer disabled:opacity-60"
-                  >
-                    <LogIn className="w-3.5 h-3.5" />
-                    <span>
-                      {isSigningInCloud
-                        ? 'A abrir Google...'
-                        : 'Entrar com Google Admin (Nuvem / Vercel)'}
-                    </span>
-                  </button>
-                )
-              )}
-            </div>
-          </div>
-
           {/* Notification Toast */}
           {feedbackMessage && (
             <div className="bg-emerald-600 text-white px-6 py-2.5 text-xs font-bold flex items-center justify-between animate-in slide-in-from-top-2 shrink-0">
@@ -669,41 +486,10 @@ export const AdminCatalogModal: React.FC<AdminCatalogModalProps> = ({
                   <Plus className="w-4 h-4" />
                   <span>Adicionar Nova Semente</span>
                 </button>
-
-                {/* Bulk Select All Toggle */}
-                {filteredProducts.length > 0 && (
-                  <button
-                    onClick={toggleSelectAll}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-stone-100 border border-stone-300 text-stone-700 rounded-xl text-xs font-semibold shadow-sm transition-colors"
-                    title={selectedIds.size === filteredProducts.length ? 'Desmarcar todas' : 'Selecionar todas'}
-                  >
-                    {selectedIds.size === filteredProducts.length && filteredProducts.length > 0 ? (
-                      <>
-                        <CheckSquare className="w-3.5 h-3.5 text-emerald-700" />
-                        <span>Desmarcar Todas</span>
-                      </>
-                    ) : (
-                      <>
-                        <Square className="w-3.5 h-3.5 text-stone-400" />
-                        <span>Selecionar Todas ({filteredProducts.length})</span>
-                      </>
-                    )}
-                  </button>
-                )}
               </div>
 
-              {/* Utility Actions & Delete All in Totality */}
+              {/* Utility Actions */}
               <div className="flex flex-wrap items-center gap-2">
-                {products.length > 0 && (
-                  <button
-                    onClick={() => setIsDeleteAllModalOpen(true)}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 bg-red-50 hover:bg-red-100 border border-red-300 text-red-800 rounded-xl text-xs font-bold shadow-sm transition-colors"
-                    title="Eliminar todos os produtos do catálogo na totalidade"
-                  >
-                    <Trash2 className="w-3.5 h-3.5 text-red-600" />
-                    <span>Eliminar Todos na Totalidade</span>
-                  </button>
-                )}
 
                 <button
                   onClick={onExportJSON}
@@ -1116,9 +902,7 @@ export const AdminCatalogModal: React.FC<AdminCatalogModalProps> = ({
                     Histórico de Orçamentos, Carrinhos & Mensagens
                   </h3>
                   <p className="text-xs text-stone-500">
-                    {isCloudAdmin
-                      ? 'Sincronizado com a nuvem Firebase: pedidos enviados de qualquer dispositivo aparecem aqui.'
-                      : 'Pedidos guardados localmente neste navegador. Entre com o Google Admin acima para ver pedidos da nuvem.'}
+                    Pedidos de orçamento e mensagens recebidos no site (sincronizados automaticamente).
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1391,7 +1175,7 @@ export const AdminCatalogModal: React.FC<AdminCatalogModalProps> = ({
           <div className="bg-stone-50 px-6 py-3.5 border-t border-stone-200 flex items-center justify-between text-xs text-stone-500 shrink-0">
             <div className="flex items-center gap-1.5">
               <HardDrive className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Nuvem Firebase + Cache Offline (IndexedDB): sincronização global entre dispositivos e funcionamento garantido sem internet.</span>
+              <span>Sincronização automática em segundo plano + Cache Offline (IndexedDB).</span>
             </div>
             <button
               onClick={onClose}
@@ -1452,57 +1236,6 @@ export const AdminCatalogModal: React.FC<AdminCatalogModalProps> = ({
               >
                 <Trash2 className="w-4 h-4" />
                 <span>Sim, Eliminar na Totalidade</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal for Deleting ALL Products in Totality */}
-      {isDeleteAllModalOpen && (
-        <div className="fixed inset-0 z-[115] flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
-          <div 
-            className="fixed inset-0 bg-stone-950/80 backdrop-blur-sm"
-            onClick={() => setIsDeleteAllModalOpen(false)}
-          />
-          <div className="relative bg-white rounded-3xl shadow-2xl max-w-md w-full z-10 overflow-hidden border border-stone-200 p-6 animate-in zoom-in-95">
-            <div className="flex items-center gap-3 mb-4">
-              <div className="w-10 h-10 rounded-xl bg-red-100 text-red-700 flex items-center justify-center font-bold">
-                <AlertTriangle className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="font-bold text-stone-900 text-base font-['Outfit']">
-                  Eliminar Todos os Produtos na Totalidade
-                </h3>
-                <p className="text-xs text-red-600 font-semibold">
-                  Esvaziamento completo do catálogo
-                </p>
-              </div>
-            </div>
-
-            <p className="text-xs text-stone-700 leading-relaxed mb-4">
-              Tem a certeza de que deseja eliminar <strong>todas as {products.length} sementes do catálogo na totalidade</strong>?
-            </p>
-
-            <div className="bg-red-50 border border-red-200 p-3 rounded-xl text-xs text-red-800 mb-6">
-              <strong>Atenção:</strong> O catálogo ficará completamente vazio. Nenhuma semente será mantida no sistema até que adicione novas ou restaure as de fábrica.
-            </div>
-
-            <div className="flex justify-end gap-2.5 border-t border-stone-100 pt-4">
-              <button
-                type="button"
-                onClick={() => setIsDeleteAllModalOpen(false)}
-                className="px-4 py-2 rounded-xl border border-stone-300 text-stone-700 hover:bg-stone-100 text-xs font-semibold"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={handleDeleteAllConfirmed}
-                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold shadow transition-colors flex items-center gap-1.5"
-              >
-                <Trash2 className="w-4 h-4" />
-                <span>Sim, Eliminar Tudo na Totalidade</span>
               </button>
             </div>
           </div>
