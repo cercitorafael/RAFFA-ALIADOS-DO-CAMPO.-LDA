@@ -16,7 +16,7 @@ export const INITIAL_FEATURED_INFO: FeaturedInfoItem[] = [
     imageUrl: 'https://images.unsplash.com/photo-1551754655-cd27e38d2076?auto=format&fit=crop&w=800&q=80',
     isActive: true,
     priorityOrder: 1,
-    dateText: 'Campanha Agrícola 2024 / 2025',
+    dateText: 'Campanha Agrícola 2026 / 2027',
     createdAt: Date.now() - 86400000 * 2,
   },
   {

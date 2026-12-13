@@ -3,7 +3,11 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 export const ADMIN_EMAIL = 'raffaaliadosdocampo@gmail.com';
 
 const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL || '').trim();
-const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
+const supabaseAnonKey = (
+  import.meta.env.VITE_SUPABASE_ANON_KEY ||
+  import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+  ''
+).trim();
 
 function isValidSupabaseUrl(url: string): boolean {
   if (!url || url.includes('YOUR_PROJECT_ID')) return false;
@@ -18,7 +22,8 @@ function isValidSupabaseUrl(url: string): boolean {
 export const isSupabaseConfigured: boolean =
   isValidSupabaseUrl(supabaseUrl) &&
   Boolean(supabaseAnonKey) &&
-  !supabaseAnonKey.includes('YOUR_SUPABASE_ANON_KEY');
+  !supabaseAnonKey.includes('YOUR_SUPABASE_ANON_KEY') &&
+  !supabaseAnonKey.includes('YOUR_SUPABASE_PUBLISHABLE_KEY');
 
 export const supabaseProjectRef: string = (() => {
   if (!isValidSupabaseUrl(supabaseUrl)) return '';

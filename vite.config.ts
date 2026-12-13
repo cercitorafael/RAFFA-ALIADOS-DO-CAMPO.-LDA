@@ -61,6 +61,10 @@ export default defineConfig(() => {
           skipWaiting: true,
           runtimeCaching: [
             {
+              urlPattern: /^https:\/\/.*\.supabase\.co\/.*/i,
+              handler: 'NetworkOnly',
+            },
+            {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
               options: {

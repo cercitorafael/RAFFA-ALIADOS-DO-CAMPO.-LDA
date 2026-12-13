@@ -313,8 +313,29 @@ export function subscribeCloudProducts(
     console.warn('Aviso ao subscrever realtime de produtos:', err);
   }
 
+  const handleFocus = () => {
+    void fetchLatest();
+  };
+  const handleVisibility = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      void fetchLatest();
+    }
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', handleFocus);
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibility);
+  }
+
   return () => {
     active = false;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('focus', handleFocus);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleVisibility);
+    }
     if (channel) {
       void supabase?.removeChannel(channel);
     }
@@ -452,8 +473,29 @@ export function subscribeCloudFeaturedInfo(
     console.warn('Aviso ao subscrever realtime de destaques:', err);
   }
 
+  const handleFocus = () => {
+    void fetchLatest();
+  };
+  const handleVisibility = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      void fetchLatest();
+    }
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', handleFocus);
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibility);
+  }
+
   return () => {
     active = false;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('focus', handleFocus);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleVisibility);
+    }
     if (channel) {
       void supabase?.removeChannel(channel);
     }
@@ -552,8 +594,29 @@ export function subscribeCloudBrandLogo(onData: (logoImage: string | null) => vo
     console.warn('Aviso ao subscrever realtime do logótipo:', err);
   }
 
+  const handleFocus = () => {
+    void fetchLatest();
+  };
+  const handleVisibility = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      void fetchLatest();
+    }
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', handleFocus);
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibility);
+  }
+
   return () => {
     active = false;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('focus', handleFocus);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleVisibility);
+    }
     if (channel) {
       void supabase?.removeChannel(channel);
     }

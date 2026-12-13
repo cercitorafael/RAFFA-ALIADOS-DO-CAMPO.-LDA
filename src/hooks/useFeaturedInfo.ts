@@ -8,6 +8,7 @@ import {
   syncFeaturedInfoToCloud,
   deleteCloudFeaturedInfo,
 } from '../utils/cloudSync';
+import { clearLegacyLocalCaches, evictDeletedAssetsFromCache } from '../utils/cachePurge';
 
 export function useFeaturedInfo() {
   const [featuredItems, setFeaturedItems] = useState<FeaturedInfoItem[]>(INITIAL_FEATURED_INFO);
@@ -38,6 +39,14 @@ export function useFeaturedInfo() {
       setIsLoading(false);
 
       if (cloudInit) {
+        const nextImages = new Set(cloudItems.map((i) => i.imageUrl).filter(Boolean));
+        const removedImages = featuredRef.current
+          .filter((i) => i.imageUrl && !nextImages.has(i.imageUrl))
+          .map((i) => i.imageUrl);
+        if (removedImages.length > 0) {
+          void evictDeletedAssetsFromCache(removedImages);
+          void clearLegacyLocalCaches();
+        }
         featuredRef.current = cloudItems;
         setFeaturedItems(cloudItems);
       }
@@ -174,11 +183,17 @@ export function useFeaturedInfo() {
     }
   }, []);
 
-  // Delete featured info permanently from Supabase
+  // Delete featured info permanently from Supabase and cache
   const deleteFeaturedItem = useCallback(async (id: string) => {
     const nextList = featuredRef.current.filter((item) => item.id !== id);
+    const remainingImages = new Set(nextList.map((i) => i.imageUrl).filter(Boolean));
+    const removedImages = featuredRef.current
+      .filter((item) => item.id === id && item.imageUrl && !remainingImages.has(item.imageUrl))
+      .map((item) => item.imageUrl);
 
     if (!isSupabaseConfigured) {
+      await evictDeletedAssetsFromCache(removedImages);
+      await clearLegacyLocalCaches();
       featuredRef.current = nextList;
       setFeaturedItems(nextList);
       return { syncedToCloud: false, cloudError: 'Supabase não configurado.' };
@@ -192,6 +207,8 @@ export function useFeaturedInfo() {
       } else {
         await deleteCloudFeaturedInfo(id);
       }
+      await evictDeletedAssetsFromCache(removedImages);
+      await clearLegacyLocalCaches();
       featuredRef.current = nextList;
       setFeaturedItems(nextList);
       return { syncedToCloud: true };

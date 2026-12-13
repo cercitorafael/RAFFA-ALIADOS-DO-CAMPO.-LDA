@@ -297,7 +297,7 @@ export const FeaturedInfoModal: React.FC<FeaturedInfoModalProps> = ({
                 </label>
                 <input
                   type="text"
-                  placeholder="Ex: Campanha 2024 / 2025"
+                  placeholder="Ex: Campanha 2026 / 2027"
                   value={dateText}
                   onChange={(e) => setDateText(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 focus:ring-2 focus:ring-emerald-600 outline-none text-xs text-stone-900"

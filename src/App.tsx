@@ -217,38 +217,65 @@ export default function App() {
     });
   };
 
-  const handleDeleteProductProtected = (id: string) => {
-    checkOrPromptAuth('Eliminar Produto na Totalidade', async () => {
-      const target = products.find(p => p.id === id);
-      const res = await deleteProduct(id);
-      if (res.cloudError) {
-        showToast(`"${target?.name || ''}" removido localmente. Supabase: ${res.cloudError}`);
-      } else {
-        showToast(`Produto "${target?.name || ''}" eliminado na totalidade com sucesso.`);
-      }
-    });
+  const executeDeleteProduct = async (id: string) => {
+    const target = products.find((p) => p.id === id);
+    const res = await deleteProduct(id);
+    if (res.cloudError) {
+      showToast(`Erro ao eliminar "${target?.name || ''}" no Supabase: ${res.cloudError}`);
+    } else {
+      showToast(`Produto "${target?.name || ''}" eliminado do Supabase e da cache.`);
+    }
+    return res;
   };
 
-  const handleDeleteAllProductsProtected = () => {
-    checkOrPromptAuth('Eliminar Todos os Produtos na Totalidade', async () => {
-      const res = await deleteAllProducts();
-      if (res.cloudError) {
-        showToast(`Catálogo limpo localmente. Supabase: ${res.cloudError}`);
-      } else {
-        showToast('Todos os produtos foram eliminados do catálogo na totalidade.');
-      }
-    });
+  const handleDeleteProductProtected = async (id: string) => {
+    if (!isAuthenticated) {
+      checkOrPromptAuth('Eliminar Produto na Totalidade', () => {
+        void executeDeleteProduct(id);
+      });
+      return { syncedToCloud: false, cloudError: 'Autenticação necessária.' };
+    }
+    return executeDeleteProduct(id);
   };
 
-  const handleDeleteMultipleProductsProtected = (ids: string[]) => {
-    checkOrPromptAuth(`Eliminar ${ids.length} Produtos na Totalidade`, async () => {
-      const res = await deleteMultipleProducts(ids);
-      if (res.cloudError) {
-        showToast(`${ids.length} produto(s) removidos localmente. Supabase: ${res.cloudError}`);
-      } else {
-        showToast(`${ids.length} produto(s) eliminado(s) na totalidade.`);
-      }
-    });
+  const executeDeleteAllProducts = async () => {
+    const res = await deleteAllProducts();
+    if (res.cloudError) {
+      showToast(`Erro ao limpar catálogo no Supabase: ${res.cloudError}`);
+    } else {
+      showToast('Todos os produtos foram eliminados do Supabase e da cache.');
+    }
+    return res;
+  };
+
+  const handleDeleteAllProductsProtected = async () => {
+    if (!isAuthenticated) {
+      checkOrPromptAuth('Eliminar Todos os Produtos na Totalidade', () => {
+        void executeDeleteAllProducts();
+      });
+      return { syncedToCloud: false, cloudError: 'Autenticação necessária.' };
+    }
+    return executeDeleteAllProducts();
+  };
+
+  const executeDeleteMultipleProducts = async (ids: string[]) => {
+    const res = await deleteMultipleProducts(ids);
+    if (res.cloudError) {
+      showToast(`Erro ao eliminar no Supabase: ${res.cloudError}`);
+    } else {
+      showToast(`${ids.length} produto(s) eliminado(s) do Supabase e da cache.`);
+    }
+    return res;
+  };
+
+  const handleDeleteMultipleProductsProtected = async (ids: string[]) => {
+    if (!isAuthenticated) {
+      checkOrPromptAuth(`Eliminar ${ids.length} Produtos na Totalidade`, () => {
+        void executeDeleteMultipleProducts(ids);
+      });
+      return { syncedToCloud: false, cloudError: 'Autenticação necessária.' };
+    }
+    return executeDeleteMultipleProducts(ids);
   };
 
   const handleSaveProduct = async (productData: Omit<ProductItem, 'id'> & { id?: string }) => {

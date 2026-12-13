@@ -9,6 +9,11 @@ import {
   deleteMultipleCloudProducts,
   seedAndSyncCatalogToCloud,
 } from '../utils/cloudSync';
+import {
+  clearAllCatalogCaches,
+  clearLegacyLocalCaches,
+  evictDeletedAssetsFromCache,
+} from '../utils/cachePurge';
 
 export interface CloudOpResult {
   syncedToCloud: boolean;
@@ -46,6 +51,14 @@ export function useProductsCatalog() {
       setIsLoaded(true);
 
       if (cloudInit) {
+        const nextImages = new Set(cloudProducts.map((p) => p.image));
+        const removedImages = productsRef.current
+          .filter((p) => p.image && !nextImages.has(p.image))
+          .map((p) => p.image);
+        if (removedImages.length > 0) {
+          void evictDeletedAssetsFromCache(removedImages);
+          void clearLegacyLocalCaches();
+        }
         productsRef.current = cloudProducts;
         setProducts(cloudProducts);
       }
@@ -183,11 +196,17 @@ export function useProductsCatalog() {
     []
   );
 
-  // Delete a single product permanently from Supabase
+  // Delete a single product permanently from Supabase and cache
   const deleteProduct = useCallback(async (id: string): Promise<CloudOpResult> => {
     const nextList = productsRef.current.filter((item) => item.id !== id);
+    const remainingImages = new Set(nextList.map((p) => p.image));
+    const removedImages = productsRef.current
+      .filter((item) => item.id === id && item.image && !remainingImages.has(item.image))
+      .map((item) => item.image);
 
     if (!isSupabaseConfigured) {
+      await evictDeletedAssetsFromCache(removedImages);
+      await clearLegacyLocalCaches();
       productsRef.current = nextList;
       setProducts(nextList);
       return { syncedToCloud: false, cloudError: 'Supabase não configurado.' };
@@ -203,6 +222,8 @@ export function useProductsCatalog() {
       } else {
         await deleteCloudProduct(id);
       }
+      await evictDeletedAssetsFromCache(removedImages);
+      await clearLegacyLocalCaches();
       productsRef.current = nextList;
       setProducts(nextList);
       return { syncedToCloud: true };
@@ -215,9 +236,10 @@ export function useProductsCatalog() {
     }
   }, []);
 
-  // Delete all products permanently from Supabase
+  // Delete all products permanently from Supabase and cache
   const deleteAllProducts = useCallback(async (): Promise<CloudOpResult> => {
     if (!isSupabaseConfigured) {
+      await clearAllCatalogCaches();
       productsRef.current = [];
       setProducts([]);
       return { syncedToCloud: false, cloudError: 'Supabase não configurado.' };
@@ -227,6 +249,7 @@ export function useProductsCatalog() {
     setLastCloudError(null);
     try {
       await seedAndSyncCatalogToCloud([]);
+      await clearAllCatalogCaches();
       cloudInitializedRef.current = true;
       setIsCloudInitialized(true);
       productsRef.current = [];
@@ -241,12 +264,18 @@ export function useProductsCatalog() {
     }
   }, []);
 
-  // Delete multiple selected products permanently from Supabase
+  // Delete multiple selected products permanently from Supabase and cache
   const deleteMultipleProducts = useCallback(async (idsToDelete: string[]): Promise<CloudOpResult> => {
     const idSet = new Set(idsToDelete);
     const nextList = productsRef.current.filter((p) => !idSet.has(p.id));
+    const remainingImages = new Set(nextList.map((p) => p.image));
+    const removedImages = productsRef.current
+      .filter((p) => idSet.has(p.id) && p.image && !remainingImages.has(p.image))
+      .map((p) => p.image);
 
     if (!isSupabaseConfigured) {
+      await evictDeletedAssetsFromCache(removedImages);
+      await clearLegacyLocalCaches();
       productsRef.current = nextList;
       setProducts(nextList);
       return { syncedToCloud: false, cloudError: 'Supabase não configurado.' };
@@ -262,6 +291,8 @@ export function useProductsCatalog() {
       } else {
         await deleteMultipleCloudProducts(idsToDelete);
       }
+      await evictDeletedAssetsFromCache(removedImages);
+      await clearLegacyLocalCaches();
       productsRef.current = nextList;
       setProducts(nextList);
       return { syncedToCloud: true };
@@ -274,47 +305,57 @@ export function useProductsCatalog() {
     }
   }, []);
 
-  const duplicateProduct = useCallback(async (id: string): Promise<ProductItem | undefined> => {
-    const target = productsRef.current.find((p) => p.id === id);
-    if (!target) return undefined;
-    const duplicated: ProductItem = {
-      ...target,
-      id: `prod-copy-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      name: `${target.name} (Cópia)`,
-      badge: 'Personalizado',
-      isUserCreated: true,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    };
-
-    const nextList = [duplicated, ...productsRef.current];
-
-    if (!isSupabaseConfigured) {
-      productsRef.current = nextList;
-      setProducts(nextList);
-      return duplicated;
-    }
-
-    setIsCloudSyncing(true);
-    setLastCloudError(null);
-    try {
-      if (!cloudInitializedRef.current) {
-        await seedAndSyncCatalogToCloud(nextList);
-        cloudInitializedRef.current = true;
-        setIsCloudInitialized(true);
-      } else {
-        await upsertCloudProduct(duplicated);
+  const duplicateProduct = useCallback(
+    async (id: string): Promise<{ product?: ProductItem } & CloudOpResult> => {
+      const target = productsRef.current.find((p) => p.id === id);
+      if (!target) {
+        return { syncedToCloud: false, cloudError: 'Produto não encontrado.' };
       }
-      productsRef.current = nextList;
-      setProducts(nextList);
-      return duplicated;
-    } catch (err) {
-      setLastCloudError(err instanceof Error ? err.message : 'Falha ao duplicar produto no Supabase.');
-      return undefined;
-    } finally {
-      setIsCloudSyncing(false);
-    }
-  }, []);
+      const duplicated: ProductItem = {
+        ...target,
+        id: `prod-copy-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+        name: `${target.name} (Cópia)`,
+        badge: 'Personalizado',
+        isUserCreated: true,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+
+      const nextList = [duplicated, ...productsRef.current];
+
+      if (!isSupabaseConfigured) {
+        productsRef.current = nextList;
+        setProducts(nextList);
+        return {
+          product: duplicated,
+          syncedToCloud: false,
+          cloudError: 'Supabase não configurado.',
+        };
+      }
+
+      setIsCloudSyncing(true);
+      setLastCloudError(null);
+      try {
+        if (!cloudInitializedRef.current) {
+          await seedAndSyncCatalogToCloud(nextList);
+          cloudInitializedRef.current = true;
+          setIsCloudInitialized(true);
+        } else {
+          await upsertCloudProduct(duplicated);
+        }
+        productsRef.current = nextList;
+        setProducts(nextList);
+        return { product: duplicated, syncedToCloud: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Falha ao duplicar produto no Supabase.';
+        setLastCloudError(msg);
+        return { syncedToCloud: false, cloudError: msg };
+      } finally {
+        setIsCloudSyncing(false);
+      }
+    },
+    []
+  );
 
   const resetToDefault = useCallback(
     async (preserveUserCreated = true): Promise<CloudOpResult> => {
@@ -327,7 +368,14 @@ export function useProductsCatalog() {
         nextList = PRODUCTS_DATA;
       }
 
+      const nextImages = new Set(nextList.map((p) => p.image));
+      const removedImages = productsRef.current
+        .filter((p) => p.image && !nextImages.has(p.image))
+        .map((p) => p.image);
+
       if (!isSupabaseConfigured) {
+        await evictDeletedAssetsFromCache(removedImages);
+        await clearLegacyLocalCaches();
         productsRef.current = nextList;
         setProducts(nextList);
         return { syncedToCloud: false, cloudError: 'Supabase não configurado.' };
@@ -335,6 +383,8 @@ export function useProductsCatalog() {
 
       const res = await syncAllToCloud(nextList);
       if (res.syncedToCloud) {
+        await evictDeletedAssetsFromCache(removedImages);
+        await clearLegacyLocalCaches();
         productsRef.current = nextList;
         setProducts(nextList);
       }
@@ -354,7 +404,14 @@ export function useProductsCatalog() {
         updatedAt: Date.now(),
       }));
 
+      const nextImages = new Set(normalized.map((p) => p.image));
+      const removedImages = productsRef.current
+        .filter((p) => p.image && !nextImages.has(p.image))
+        .map((p) => p.image);
+
       if (!isSupabaseConfigured) {
+        await evictDeletedAssetsFromCache(removedImages);
+        await clearLegacyLocalCaches();
         productsRef.current = normalized;
         setProducts(normalized);
         return { syncedToCloud: false, cloudError: 'Supabase não configurado.' };
@@ -362,6 +419,8 @@ export function useProductsCatalog() {
 
       const res = await syncAllToCloud(normalized);
       if (res.syncedToCloud) {
+        await evictDeletedAssetsFromCache(removedImages);
+        await clearLegacyLocalCaches();
         productsRef.current = normalized;
         setProducts(normalized);
       }

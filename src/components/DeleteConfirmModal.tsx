@@ -1,12 +1,12 @@
-import React from 'react';
-import { Trash2, AlertTriangle, X, ShieldCheck } from 'lucide-react';
+import React, { useState } from 'react';
+import { Trash2, AlertTriangle, X, Loader2 } from 'lucide-react';
 import { ProductItem } from '../types';
 
 interface DeleteConfirmModalProps {
   isOpen: boolean;
   product: ProductItem | null;
   onClose: () => void;
-  onConfirmDelete: (id: string) => void;
+  onConfirmDelete: (id: string) => Promise<void> | void;
 }
 
 export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
@@ -15,11 +15,18 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
   onClose,
   onConfirmDelete,
 }) => {
+  const [isDeleting, setIsDeleting] = useState(false);
+
   if (!isOpen || !product) return null;
 
-  const handleConfirm = () => {
-    onConfirmDelete(product.id);
-    onClose();
+  const handleConfirm = async () => {
+    setIsDeleting(true);
+    try {
+      await onConfirmDelete(product.id);
+      onClose();
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   return (
@@ -95,18 +102,24 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
         <div className="bg-stone-50 p-4 border-t border-stone-100 flex items-center justify-end gap-2.5">
           <button
             type="button"
+            disabled={isDeleting}
             onClick={onClose}
-            className="px-4 py-2.5 rounded-xl border border-stone-300 text-stone-700 hover:bg-stone-100 font-semibold text-xs transition-colors"
+            className="px-4 py-2.5 rounded-xl border border-stone-300 text-stone-700 hover:bg-stone-100 disabled:opacity-50 font-semibold text-xs transition-colors"
           >
             Cancelar (Manter Semente)
           </button>
           <button
             type="button"
-            onClick={handleConfirm}
-            className="px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs shadow-md transition-all flex items-center gap-1.5"
+            disabled={isDeleting}
+            onClick={() => void handleConfirm()}
+            className="px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-bold text-xs shadow-md transition-all flex items-center gap-1.5"
           >
-            <Trash2 className="w-4 h-4" />
-            <span>Sim, Eliminar na Totalidade</span>
+            {isDeleting ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Trash2 className="w-4 h-4" />
+            )}
+            <span>{isDeleting ? 'A eliminar...' : 'Sim, Eliminar na Totalidade'}</span>
           </button>
         </div>
       </div>

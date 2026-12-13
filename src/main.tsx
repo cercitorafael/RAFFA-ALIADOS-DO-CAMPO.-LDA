@@ -4,7 +4,11 @@ import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SupabaseAuthProvider } from './contexts/SupabaseAuthContext';
+import { clearLegacyLocalCaches } from './utils/cachePurge';
 import './index.css';
+
+// Purge any legacy browser storage / stale Supabase SW entries on startup
+void clearLegacyLocalCaches();
 
 // Register Service Worker in production builds; in dev mode, clean up any stale dev-sw.js registrations
 if (import.meta.env.PROD) {
