@@ -265,6 +265,9 @@ function mapRowToFeatured(raw: Record<string, unknown>): FeaturedInfoItem {
 // CLOUD PRODUCTS SYNC (SUPABASE)
 // ============================================================================
 
+const PRODUCT_META_COLUMNS =
+  'id, name, category, category_label, tagline, description, popular, is_user_created, sub_category, badge, price_mzn, price_unit, stock_status, varieties, specs, created_at, updated_at';
+
 export function subscribeCloudProducts(
   onData: (products: ProductItem[], cloudInitialized: boolean) => void
 ): () => void {
@@ -273,26 +276,128 @@ export function subscribeCloudProducts(
   }
 
   let active = true;
+  let inFlight = false;
+  let rerunRequested = false;
+  let retryCount = 0;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  const imageCache = new Map<string, { updatedAt: string; image: string }>();
+
+  const scheduleRetry = () => {
+    if (!active || retryTimer) return;
+    const delayMs = Math.min(12000, 1500 * Math.pow(2, retryCount));
+    retryCount = Math.min(retryCount + 1, 4);
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (active) {
+        void fetchLatest();
+      }
+    }, delayMs);
+  };
+
+  const buildMergedProducts = (rows: Record<string, unknown>[]): ProductItem[] => {
+    return rows.map((row) => {
+      const id = String(row.id || '');
+      const updatedKey = String(row.updated_at || '');
+      const cached = imageCache.get(id);
+      const imageValue = cached && cached.updatedAt === updatedKey ? cached.image : '';
+      return mapRowToProduct({ ...row, image: imageValue });
+    });
+  };
 
   const fetchLatest = async () => {
     if (!supabase || !active) return;
+    if (inFlight) {
+      rerunRequested = true;
+      return;
+    }
+
+    inFlight = true;
     try {
-      const [{ data: metaRow, error: metaErr }, { data: prodRows, error: prodErr }] = await Promise.all([
-        supabase.from('catalog_meta').select('initialized').eq('key', 'catalog').maybeSingle(),
-        supabase.from('products').select('*').order('updated_at', { ascending: false }),
-      ]);
+      const [{ data: metaRow, error: metaErr }, { data: prodRows, error: prodErr }] =
+        await Promise.all([
+          supabase.from('catalog_meta').select('initialized').eq('key', 'catalog').maybeSingle(),
+          supabase
+            .from('products')
+            .select(PRODUCT_META_COLUMNS)
+            .order('updated_at', { ascending: false }),
+        ]);
 
       if (!active) return;
       if (metaErr || prodErr) {
         console.warn('Aviso ao ler catálogo Supabase:', metaErr?.message || prodErr?.message);
+        scheduleRetry();
         return;
       }
 
-      const initialized = Boolean(metaRow?.initialized) || (prodRows && prodRows.length > 0);
-      const mapped = (prodRows || []).map((row) => mapRowToProduct(row as Record<string, unknown>));
-      onData(mapped, initialized);
+      retryCount = 0;
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+
+      const rows = (prodRows || []) as unknown as Record<string, unknown>[];
+      const initialized = Boolean(metaRow?.initialized) || rows.length > 0;
+
+      const activeIds = new Set(rows.map((r) => String(r.id || '')));
+      for (const cachedId of Array.from(imageCache.keys())) {
+        if (!activeIds.has(cachedId)) {
+          imageCache.delete(cachedId);
+        }
+      }
+
+      const idsNeedingImage = rows
+        .filter((r) => {
+          const id = String(r.id || '');
+          const updatedKey = String(r.updated_at || '');
+          const cached = imageCache.get(id);
+          return !cached || cached.updatedAt !== updatedKey;
+        })
+        .map((r) => String(r.id || ''))
+        .filter(Boolean);
+
+      // Phase 1: Deliver all products immediately (~10 KB metadata) so UI populates right away
+      onData(buildMergedProducts(rows), initialized);
+
+      // Phase 2: Stream missing/updated images in small batches without blocking catalog visibility
+      if (idsNeedingImage.length > 0 && active) {
+        const IMAGE_BATCH_SIZE = 6;
+        for (let i = 0; i < idsNeedingImage.length; i += IMAGE_BATCH_SIZE) {
+          if (!active || !supabase) break;
+          const batchIds = idsNeedingImage.slice(i, i + IMAGE_BATCH_SIZE);
+          const { data: imgRows, error: imgErr } = await supabase
+            .from('products')
+            .select('id, updated_at, image')
+            .in('id', batchIds);
+
+          if (!active) return;
+          if (imgErr) {
+            console.warn('Aviso ao carregar imagens do Supabase:', imgErr.message);
+            continue;
+          }
+
+          for (const imgRow of (imgRows || []) as Record<string, unknown>[]) {
+            const id = String(imgRow.id || '');
+            const updatedKey = String(imgRow.updated_at || '');
+            const rowMatch = rows.find((r) => String(r.id || '') === id);
+            const resolvedKey = rowMatch ? String(rowMatch.updated_at || '') : updatedKey;
+            imageCache.set(id, {
+              updatedAt: resolvedKey,
+              image: String(imgRow.image || ''),
+            });
+          }
+
+          onData(buildMergedProducts(rows), initialized);
+        }
+      }
     } catch (err) {
       console.warn('Falha ao consultar produtos no Supabase:', err);
+      scheduleRetry();
+    } finally {
+      inFlight = false;
+      if (active && rerunRequested) {
+        rerunRequested = false;
+        void fetchLatest();
+      }
     }
   };
 
@@ -302,7 +407,11 @@ export function subscribeCloudProducts(
   try {
     channel = supabase
       .channel(`raffa-products-${++realtimeChannelSeq}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'products' }, () => {
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'products' }, (payload) => {
+        const nextRow = payload.new as Record<string, unknown> | undefined;
+        const prevRow = payload.old as Record<string, unknown> | undefined;
+        if (nextRow?.id) imageCache.delete(String(nextRow.id));
+        if (prevRow?.id) imageCache.delete(String(prevRow.id));
         void fetchLatest();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'catalog_meta' }, () => {
@@ -313,7 +422,17 @@ export function subscribeCloudProducts(
     console.warn('Aviso ao subscrever realtime de produtos:', err);
   }
 
-  const handleFocus = () => {
+  const pollTimer = setInterval(() => {
+    if (
+      active &&
+      (typeof document === 'undefined' || document.visibilityState === 'visible') &&
+      (typeof navigator === 'undefined' || navigator.onLine !== false)
+    ) {
+      void fetchLatest();
+    }
+  }, 12000);
+
+  const handleSyncTrigger = () => {
     void fetchLatest();
   };
   const handleVisibility = () => {
@@ -322,7 +441,8 @@ export function subscribeCloudProducts(
     }
   };
   if (typeof window !== 'undefined') {
-    window.addEventListener('focus', handleFocus);
+    window.addEventListener('focus', handleSyncTrigger);
+    window.addEventListener('online', handleSyncTrigger);
   }
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', handleVisibility);
@@ -330,8 +450,14 @@ export function subscribeCloudProducts(
 
   return () => {
     active = false;
+    clearInterval(pollTimer);
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
     if (typeof window !== 'undefined') {
-      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('focus', handleSyncTrigger);
+      window.removeEventListener('online', handleSyncTrigger);
     }
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', handleVisibility);
@@ -433,9 +559,31 @@ export function subscribeCloudFeaturedInfo(
   }
 
   let active = true;
+  let inFlight = false;
+  let rerunRequested = false;
+  let retryCount = 0;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const scheduleRetry = () => {
+    if (!active || retryTimer) return;
+    const delayMs = Math.min(12000, 1500 * Math.pow(2, retryCount));
+    retryCount = Math.min(retryCount + 1, 4);
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (active) {
+        void fetchLatest();
+      }
+    }, delayMs);
+  };
 
   const fetchLatest = async () => {
     if (!supabase || !active) return;
+    if (inFlight) {
+      rerunRequested = true;
+      return;
+    }
+
+    inFlight = true;
     try {
       const [{ data: metaRow, error: metaErr }, { data: rows, error: listErr }] = await Promise.all([
         supabase.from('catalog_meta').select('initialized').eq('key', 'featured').maybeSingle(),
@@ -445,7 +593,14 @@ export function subscribeCloudFeaturedInfo(
       if (!active) return;
       if (metaErr || listErr) {
         console.warn('Aviso ao ler destaques Supabase:', metaErr?.message || listErr?.message);
+        scheduleRetry();
         return;
+      }
+
+      retryCount = 0;
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
       }
 
       const initialized = Boolean(metaRow?.initialized) || (rows && rows.length > 0);
@@ -453,6 +608,13 @@ export function subscribeCloudFeaturedInfo(
       onData(mapped, initialized);
     } catch (err) {
       console.warn('Falha ao consultar destaques no Supabase:', err);
+      scheduleRetry();
+    } finally {
+      inFlight = false;
+      if (active && rerunRequested) {
+        rerunRequested = false;
+        void fetchLatest();
+      }
     }
   };
 
@@ -473,7 +635,17 @@ export function subscribeCloudFeaturedInfo(
     console.warn('Aviso ao subscrever realtime de destaques:', err);
   }
 
-  const handleFocus = () => {
+  const pollTimer = setInterval(() => {
+    if (
+      active &&
+      (typeof document === 'undefined' || document.visibilityState === 'visible') &&
+      (typeof navigator === 'undefined' || navigator.onLine !== false)
+    ) {
+      void fetchLatest();
+    }
+  }, 20000);
+
+  const handleSyncTrigger = () => {
     void fetchLatest();
   };
   const handleVisibility = () => {
@@ -482,7 +654,8 @@ export function subscribeCloudFeaturedInfo(
     }
   };
   if (typeof window !== 'undefined') {
-    window.addEventListener('focus', handleFocus);
+    window.addEventListener('focus', handleSyncTrigger);
+    window.addEventListener('online', handleSyncTrigger);
   }
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', handleVisibility);
@@ -490,8 +663,14 @@ export function subscribeCloudFeaturedInfo(
 
   return () => {
     active = false;
+    clearInterval(pollTimer);
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
     if (typeof window !== 'undefined') {
-      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('focus', handleSyncTrigger);
+      window.removeEventListener('online', handleSyncTrigger);
     }
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', handleVisibility);
@@ -561,9 +740,11 @@ export function subscribeCloudBrandLogo(onData: (logoImage: string | null) => vo
   }
 
   let active = true;
+  let inFlight = false;
 
   const fetchLatest = async () => {
-    if (!supabase || !active) return;
+    if (!supabase || !active || inFlight) return;
+    inFlight = true;
     try {
       const { data, error } = await supabase
         .from('brand_settings')
@@ -577,6 +758,8 @@ export function subscribeCloudBrandLogo(onData: (logoImage: string | null) => vo
       }
     } catch (err) {
       console.warn('Aviso ao ler logótipo Supabase:', err);
+    } finally {
+      inFlight = false;
     }
   };
 
@@ -594,7 +777,17 @@ export function subscribeCloudBrandLogo(onData: (logoImage: string | null) => vo
     console.warn('Aviso ao subscrever realtime do logótipo:', err);
   }
 
-  const handleFocus = () => {
+  const pollTimer = setInterval(() => {
+    if (
+      active &&
+      (typeof document === 'undefined' || document.visibilityState === 'visible') &&
+      (typeof navigator === 'undefined' || navigator.onLine !== false)
+    ) {
+      void fetchLatest();
+    }
+  }, 30000);
+
+  const handleSyncTrigger = () => {
     void fetchLatest();
   };
   const handleVisibility = () => {
@@ -603,7 +796,8 @@ export function subscribeCloudBrandLogo(onData: (logoImage: string | null) => vo
     }
   };
   if (typeof window !== 'undefined') {
-    window.addEventListener('focus', handleFocus);
+    window.addEventListener('focus', handleSyncTrigger);
+    window.addEventListener('online', handleSyncTrigger);
   }
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', handleVisibility);
@@ -611,8 +805,10 @@ export function subscribeCloudBrandLogo(onData: (logoImage: string | null) => vo
 
   return () => {
     active = false;
+    clearInterval(pollTimer);
     if (typeof window !== 'undefined') {
-      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('focus', handleSyncTrigger);
+      window.removeEventListener('online', handleSyncTrigger);
     }
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', handleVisibility);

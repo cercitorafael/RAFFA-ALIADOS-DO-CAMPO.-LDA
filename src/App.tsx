@@ -33,6 +33,7 @@ export default function App() {
   // CRUD Catalog State & Hook
   const {
     products,
+    isLoaded: isProductsLoaded,
     hasCloudLoaded,
     isCloudInitialized,
     syncAllToCloud,
@@ -416,6 +417,7 @@ export default function App() {
         {/* 3. Products Section ("Nossas Sementes" with interactive CRUD integration & categories) */}
         <ProductsSection 
           products={products}
+          isLoading={!isProductsLoaded}
           onOpenQuote={handleOpenQuote}
           onOpenAdminCatalog={handleOpenAdminCatalogProtected}
           onAddNewProduct={handleAddNewProductProtected}

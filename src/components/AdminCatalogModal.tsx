@@ -686,15 +686,19 @@ export const AdminCatalogModal: React.FC<AdminCatalogModalProps> = ({
                     >
                       <div>
                         {/* Thumbnail & Badges */}
-                        <div className="relative h-40 bg-stone-100 overflow-hidden">
-                          <img
-                            src={product.image}
-                            alt={product.name}
-                            className="w-full h-full object-cover"
-                            onError={(e) => {
-                              (e.target as HTMLImageElement).src = 'https://images.unsplash.com/photo-1597362925123-77861d3fbac7?auto=format&fit=crop&w=800&q=80';
-                            }}
-                          />
+                        <div className="relative h-40 bg-stone-100 overflow-hidden flex items-center justify-center">
+                          {product.image ? (
+                            <img
+                              src={product.image}
+                              alt={product.name}
+                              className="w-full h-full object-cover"
+                              onError={(e) => {
+                                (e.target as HTMLImageElement).src = 'https://images.unsplash.com/photo-1597362925123-77861d3fbac7?auto=format&fit=crop&w=800&q=80';
+                              }}
+                            />
+                          ) : (
+                            <Package className="w-8 h-8 text-stone-300 animate-pulse" />
+                          )}
                           
                           {/* Top Controls Overlay */}
                           <div className="absolute top-2.5 inset-x-2.5 flex items-center justify-between">

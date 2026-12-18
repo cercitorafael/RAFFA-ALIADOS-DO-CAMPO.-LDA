@@ -21,7 +21,9 @@ export interface CloudOpResult {
 }
 
 export function useProductsCatalog() {
-  const [products, setProducts] = useState<ProductItem[]>(PRODUCTS_DATA);
+  const [products, setProducts] = useState<ProductItem[]>(() =>
+    isSupabaseConfigured ? [] : PRODUCTS_DATA
+  );
   const [isLoaded, setIsLoaded] = useState(!isSupabaseConfigured);
   const [hasCloudLoaded, setHasCloudLoaded] = useState(false);
   const [isCloudInitialized, setIsCloudInitialized] = useState(false);
@@ -30,6 +32,7 @@ export function useProductsCatalog() {
 
   const productsRef = useRef<ProductItem[]>(products);
   const cloudInitializedRef = useRef(false);
+  const hasCloudLoadedRef = useRef(false);
 
   useEffect(() => {
     productsRef.current = products;
@@ -43,15 +46,38 @@ export function useProductsCatalog() {
     }
 
     let isMounted = true;
+    const offlineFallbackTimer = setTimeout(() => {
+      if (isMounted && !hasCloudLoadedRef.current && productsRef.current.length === 0) {
+        productsRef.current = PRODUCTS_DATA;
+        setProducts(PRODUCTS_DATA);
+        setIsLoaded(true);
+      }
+    }, 5000);
+
     const unsubscribe = subscribeCloudProducts((cloudProducts, cloudInit) => {
       if (!isMounted) return;
+      clearTimeout(offlineFallbackTimer);
+      hasCloudLoadedRef.current = true;
       cloudInitializedRef.current = cloudInit;
       setHasCloudLoaded(true);
       setIsCloudInitialized(cloudInit);
       setIsLoaded(true);
 
       if (cloudInit) {
-        const nextImages = new Set(cloudProducts.map((p) => p.image));
+        const existingById = new Map<string, ProductItem>(
+          productsRef.current.map((p) => [p.id, p])
+        );
+        const mergedCloudProducts = cloudProducts.map((cp) => {
+          if (!cp.image) {
+            const prev = existingById.get(cp.id);
+            if (prev && prev.image && prev.updatedAt === cp.updatedAt) {
+              return { ...cp, image: prev.image };
+            }
+          }
+          return cp;
+        });
+
+        const nextImages = new Set(mergedCloudProducts.map((p) => p.image).filter(Boolean));
         const removedImages = productsRef.current
           .filter((p) => p.image && !nextImages.has(p.image))
           .map((p) => p.image);
@@ -59,13 +85,18 @@ export function useProductsCatalog() {
           void evictDeletedAssetsFromCache(removedImages);
           void clearLegacyLocalCaches();
         }
-        productsRef.current = cloudProducts;
-        setProducts(cloudProducts);
+
+        productsRef.current = mergedCloudProducts;
+        setProducts(mergedCloudProducts);
+      } else {
+        productsRef.current = PRODUCTS_DATA;
+        setProducts(PRODUCTS_DATA);
       }
     });
 
     return () => {
       isMounted = false;
+      clearTimeout(offlineFallbackTimer);
       unsubscribe();
     };
   }, []);

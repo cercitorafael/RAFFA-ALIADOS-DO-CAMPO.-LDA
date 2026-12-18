@@ -83,26 +83,34 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           {/* Scrollable Body including full uncropped image */}
           <div className="flex-1 overflow-y-auto">
             {/* Full Uncropped Product Image Area */}
-            <div className="relative w-full bg-stone-100 border-b border-stone-200 flex items-center justify-center p-3 sm:p-5">
-              <img
-                src={product.image}
-                alt={product.name}
-                onClick={() => setIsImageFullscreen(true)}
-                className="max-h-[52vh] w-auto max-w-full object-contain rounded-xl shadow-sm cursor-zoom-in transition-transform duration-200 hover:scale-[1.01]"
-                onError={(e) => {
-                  (e.target as HTMLImageElement).src =
-                    'https://images.unsplash.com/photo-1597362925123-77861d3fbac7?auto=format&fit=crop&w=800&q=80';
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => setIsImageFullscreen(true)}
-                className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 bg-stone-900/80 hover:bg-stone-900 text-white text-xs font-semibold px-3 py-1.5 rounded-lg shadow-md transition-colors cursor-pointer"
-                title="Ampliar imagem completa"
-              >
-                <ZoomIn className="w-3.5 h-3.5" />
-                <span>Ampliar</span>
-              </button>
+            <div className="relative w-full bg-stone-100 border-b border-stone-200 flex items-center justify-center p-3 sm:p-5 min-h-[220px]">
+              {product.image ? (
+                <>
+                  <img
+                    src={product.image}
+                    alt={product.name}
+                    onClick={() => setIsImageFullscreen(true)}
+                    className="max-h-[52vh] w-auto max-w-full object-contain rounded-xl shadow-sm cursor-zoom-in transition-transform duration-200 hover:scale-[1.01]"
+                    onError={(e) => {
+                      (e.target as HTMLImageElement).src =
+                        'https://images.unsplash.com/photo-1597362925123-77861d3fbac7?auto=format&fit=crop&w=800&q=80';
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setIsImageFullscreen(true)}
+                    className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 bg-stone-900/80 hover:bg-stone-900 text-white text-xs font-semibold px-3 py-1.5 rounded-lg shadow-md transition-colors cursor-pointer"
+                    title="Ampliar imagem completa"
+                  >
+                    <ZoomIn className="w-3.5 h-3.5" />
+                    <span>Ampliar</span>
+                  </button>
+                </>
+              ) : (
+                <div className="py-12 flex items-center justify-center">
+                  <Sprout className="w-12 h-12 text-emerald-700/30 animate-pulse" />
+                </div>
+              )}
             </div>
 
             {/* Product Header Info */}

@@ -18,6 +18,7 @@ import { formatMzn } from './CartDrawerModal';
 
 interface ProductsSectionProps {
   products: ProductItem[];
+  isLoading?: boolean;
   onOpenQuote: (productName?: string) => void;
   onOpenAdminCatalog: () => void;
   onAddNewProduct: () => void;
@@ -27,6 +28,7 @@ interface ProductsSectionProps {
 
 export const ProductsSection: React.FC<ProductsSectionProps> = ({ 
   products,
+  isLoading = false,
   onOpenQuote,
   onOpenAdminCatalog,
   onAddNewProduct,
@@ -252,7 +254,26 @@ export const ProductsSection: React.FC<ProductsSectionProps> = ({
         )}
 
         {/* Product Cards Grid */}
-        {filteredProducts.length > 0 ? (
+        {isLoading && products.length === 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+            {Array.from({ length: 6 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="bg-white rounded-3xl overflow-hidden border border-stone-200 shadow-sm animate-pulse"
+              >
+                <div className="h-56 sm:h-60 bg-stone-100 flex items-center justify-center">
+                  <Sprout className="w-10 h-10 text-stone-300" />
+                </div>
+                <div className="p-6 space-y-3">
+                  <div className="h-4 bg-stone-200 rounded w-1/3" />
+                  <div className="h-6 bg-stone-200 rounded w-3/4" />
+                  <div className="h-4 bg-stone-100 rounded w-full" />
+                  <div className="h-4 bg-stone-100 rounded w-5/6" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : filteredProducts.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
             {filteredProducts.map((product) => (
               <div
@@ -271,15 +292,21 @@ export const ProductsSection: React.FC<ProductsSectionProps> = ({
                     className="relative h-56 sm:h-60 overflow-hidden bg-stone-100 cursor-pointer flex items-center justify-center"
                     title="Clique para abrir a imagem completa e detalhes"
                   >
-                    <img
-                      src={product.image}
-                      alt={product.name}
-                      loading="lazy"
-                      className="w-full h-full object-contain p-1.5 group-hover:scale-105 transition-transform duration-500"
-                      onError={(e) => {
-                        (e.target as HTMLImageElement).src = 'https://images.unsplash.com/photo-1597362925123-77861d3fbac7?auto=format&fit=crop&w=800&q=80';
-                      }}
-                    />
+                    {product.image ? (
+                      <img
+                        src={product.image}
+                        alt={product.name}
+                        loading="lazy"
+                        className="w-full h-full object-contain p-1.5 group-hover:scale-105 transition-transform duration-500"
+                        onError={(e) => {
+                          (e.target as HTMLImageElement).src = 'https://images.unsplash.com/photo-1597362925123-77861d3fbac7?auto=format&fit=crop&w=800&q=80';
+                        }}
+                      />
+                    ) : (
+                      <div className="w-full h-full bg-stone-100 animate-pulse flex items-center justify-center">
+                        <Sprout className="w-10 h-10 text-emerald-700/30" />
+                      </div>
+                    )}
                     
                     {/* Floating Badges with clean shadow */}
                     <div className="absolute top-3 inset-x-3 flex items-center justify-between pointer-events-none gap-2">
